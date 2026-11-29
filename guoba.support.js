@@ -66,23 +66,6 @@ export function supportGuoba() {
           },
         },
         {
-          field: 'config.myspanel',
-          label: '米游社更新面板',
-          bottomHelpMessage: '是否开启米游社更新面板',
-          component: 'Switch',
-        },
-        {
-          field: 'config.myspanelCD',
-          label: '米游社更新面板CD',
-          bottomHelpMessage: '米游社更新面板CD，单位秒',
-          component: 'InputNumber',
-          required: true,
-          componentProps: {
-            min: 120,
-            placeholder: '请输入CD',
-          },
-        },
-        {
           field: 'config.challenge',
           label: '星铁深渊',
           bottomHelpMessage: '是否开启星铁深渊',
@@ -474,30 +457,38 @@ export function supportGuoba() {
         },
         {
           component: 'SOFT_GROUP_BEGIN',
-          label: '白名单设置'
+          label: '签到权限设置'
         },
         {
           field: 'config.whiteGroup',
           label: '自动签到群和QQ白名单',
-          bottomHelpMessage: '自动签到时是否启用新的群白名单与QQ白名单规则；关闭时仅使用QQ白名单',
+          bottomHelpMessage: '自动签到时是否启用群名单与QQ名单规则；关闭时仅使用QQ白名单，但游戏签到黑名单仍然生效',
           component: 'Switch',
         },
         {
-          field: 'white.bbsGroup',
-          label: '米币签到白名单群',
-          bottomHelpMessage: '这些群的成员拥有米币签到权限，并自动拥有游戏签到权限',
-          component: 'Select',
+          field: 'white.bbsQQ',
+          label: '米币签到白名单',
+          bottomHelpMessage: '名单中的QQ同时拥有游戏签到和米币签到权限，不受游戏群黑名单及米币群白名单限制；米币签到黑名单优先级更高',
+          component: 'GTags',
           componentProps: {
             allowAdd: true,
             allowDel: true,
-            mode: 'multiple',
-            options: groupList
+          }
+        },
+        {
+          field: 'white.bbsQQBlack',
+          label: '米币签到黑名单',
+          bottomHelpMessage: '名单中的QQ失去米币签到权限，即使在米币签到白名单群或米币签到白名单中也不允许；不影响游戏签到权限',
+          component: 'GTags',
+          componentProps: {
+            allowAdd: true,
+            allowDel: true,
           }
         },
         {
           field: 'white.gameGroup',
-          label: '游戏签到白名单群',
-          bottomHelpMessage: '这些群的成员拥有游戏签到权限',
+          label: '游戏签到黑名单群',
+          bottomHelpMessage: '这些群的成员默认失去游戏签到权限；如果同时属于任意一个非黑名单群，仍保留游戏签到权限',
           component: 'Select',
           componentProps: {
             allowAdd: true,
@@ -505,6 +496,24 @@ export function supportGuoba() {
             mode: 'multiple',
             options: groupList
           }
+        },
+        {
+          field: 'white.bbsGroup',
+          label: '米币签到白名单群',
+          bottomHelpMessage: '这些群的成员拥有米币签到权限，并自动拥有游戏签到权限（仍遵守游戏签到黑名单）',
+          component: 'Select',
+          componentProps: {
+            allowAdd: true,
+            allowDel: true,
+            mode: 'multiple',
+            options: groupList
+          }
+        },
+        {
+          field: 'white.notifyMaster',
+          label: '通知主人',
+          bottomHelpMessage: '开启后游戏自动签到只私聊通知主人列表中的第一位；关闭后不通知主人，群推送仍按下方配置执行',
+          component: 'Switch',
         },
         {
           field: 'white.signPush',
@@ -533,9 +542,18 @@ export function supportGuoba() {
       ],
       // 获取配置数据方法（用于前端填充显示数据）
       getConfigData() {
+        const white = { ...(Cfg.getConfig('white') || {}) }
+
+        // 老配置文件不会自动补入新字段；统一提供缺省值，避免 Guoba 隐藏未定义的表单项。
+        // 仅补齐缺失/格式异常的字段，不覆盖用户已经配置的名单和开关。
+        for (const field of ['QQ', 'bbsQQ', 'bbsQQBlack', 'gameGroup', 'bbsGroup', 'signPush', 'bbsPush']) {
+          if (!Array.isArray(white[field])) white[field] = []
+        }
+        if (typeof white.notifyMaster !== 'boolean') white.notifyMaster = true
+
         return {
           api: Cfg.getConfig('api'),
-          white: Cfg.getConfig('white'),
+          white,
           config: Cfg.getConfig('config'),
           banuid: Cfg.getConfig('banuid')
         }

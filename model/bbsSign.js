@@ -19,6 +19,10 @@ function isMasterQQ(qq) {
     return (cfg.masterQQ || []).some(id => String(id) === String(qq))
 }
 
+function isInvalidSkResponse(res) {
+    return Number(res?.retcode) === -100 || MysApi.isLoginError(res)
+}
+
 export default class BBsSign extends base {
     constructor(e) {
         super(e)
@@ -61,8 +65,12 @@ export default class BBsSign extends base {
                 return { message: '', retcode: 100 }
             }
 
-            let device_fp = await mysApi.getData('getFp')
-            device_fp = device_fp?.data?.device_fp
+            let fpRes = await mysApi.getData('getFp')
+            if (isInvalidSkResponse(fpRes)) {
+                if (this.set.Autodelsk) await Cfg.delsk(sk.userId, mysApi.uid)
+                return { message: '', retcode: -100 }
+            }
+            let device_fp = fpRes?.data?.device_fp
             this.device_fp = device_fp
 
             let queryError = null
@@ -88,7 +96,7 @@ export default class BBsSign extends base {
                     await common.sleep(1000)
                     let res = await mysApi.getData('querySignInStatus', forum)
 
-                    if (res?.retcode === -100) {
+                    if (isInvalidSkResponse(res)) {
                         if (this.set.Autodelsk) await Cfg.delsk(sk.userId, mysApi.uid)
                         return { message: '', retcode: -100 }
                     }
@@ -144,6 +152,10 @@ export default class BBsSign extends base {
             }
 
             logger.mark(`${sk.id}:${starRail.name} 米币签到结果: [${res?.message || res?.retcode}]`)
+            if (isInvalidSkResponse(res)) {
+                if (this.set.Autodelsk) await Cfg.delsk(sk.userId, mysApi.uid)
+                return { message: '', retcode: -100 }
+            }
             if (res?.retcode === 0) {
                 BbsSignCache.setForumStatus(qq, mysUid, starRailId, true)
                 BbsSignCache.setCoinStatus(qq, mysUid, true)
@@ -225,8 +237,12 @@ export default class BBsSign extends base {
         let mysApi = new MysApi(sk.stuid, sk.sk, {}, sk.region, '', 'bbs')
 
         try {
-            let device_fp = await mysApi.getData('getFp')
-            device_fp = device_fp?.data?.device_fp
+            let fpRes = await mysApi.getData('getFp')
+            if (isInvalidSkResponse(fpRes)) {
+                if (this.set.Autodelsk) await Cfg.delsk(qq, mysUid)
+                return { message: '登录失效，请【#扫码登录】', retcode: -100 }
+            }
+            let device_fp = fpRes?.data?.device_fp
             this.device_fp = device_fp
 
             for (let forumItem of forumData) {
@@ -255,7 +271,8 @@ export default class BBsSign extends base {
                         BbsSignCache.setForumStatus(qq, mysUid, forumId, true)
                         cachedForumStatus = true
                         message += '社区签到: 今日已签到\n'
-                    } else if (signStatus?.retcode === -100) {
+                    } else if (isInvalidSkResponse(signStatus)) {
+                        if (this.set.Autodelsk) await Cfg.delsk(qq, mysUid)
                         return { message: '登录失效，请【#扫码登录】', retcode: -100 }
                     } else if (signStatus?.retcode !== 0 || signStatus?.data?.is_signed !== false) {
                         message += `社区签到: 签到状态查询失败(${signStatus?.message || `retcode=${signStatus?.retcode}`})\n`
@@ -296,6 +313,11 @@ export default class BBsSign extends base {
                         message += `社区签到: ${signRes?.message || (signRes?.retcode === 0 ? '成功' : `retcode=${signRes?.retcode}`)}\n`
                     }
 
+                    if (isInvalidSkResponse(signRes)) {
+                        if (this.set.Autodelsk) await Cfg.delsk(qq, mysUid)
+                        return { message: '登录失效，请【#扫码登录】', retcode: -100 }
+                    }
+
                     if (signRes?.retcode === 0) {
                         BbsSignCache.setForumStatus(qq, mysUid, forumId, true)
                         cachedForumStatus = true
@@ -320,6 +342,11 @@ export default class BBsSign extends base {
                         listRetry++
                     }
 
+                    if (isInvalidSkResponse(listRes)) {
+                        if (this.set.Autodelsk) await Cfg.delsk(qq, mysUid)
+                        return { message: '登录失效，请【#扫码登录】', retcode: -100 }
+                    }
+
                     if (Array.isArray(listRes?.data?.list)) {
                         for (let post of listRes.data.list) {
                             if (forumVote >= forumLikeTarget || forumVoteAttempts >= forumLikeAttemptLimit) break
@@ -337,6 +364,11 @@ export default class BBsSign extends base {
                             let voteRes = await mysApi.getData('bbsVotePost', data)
                             if (voteRes?.retcode === 1034)
                                 voteRes = await this.bbsGeetest(mysApi, 'bbsVotePost', data, verificationUser)
+
+                            if (isInvalidSkResponse(voteRes)) {
+                                if (this.set.Autodelsk) await Cfg.delsk(qq, mysUid)
+                                return { message: '登录失效，请【#扫码登录】', retcode: -100 }
+                            }
 
                             if (voteRes?.retcode === 0) {
                                 forumVote = BbsSignCache.addForumLike(qq, mysUid, forumId, 1)
