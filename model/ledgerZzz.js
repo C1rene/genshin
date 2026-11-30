@@ -1,12 +1,13 @@
 import base from './base.js'
 import MysInfo from './mys/mysInfo.js'
+import NoteUser from './mys/NoteUser.js'
 import MysApi from './mys/mysApi.js'
 import lodash from 'lodash'
 import moment from 'moment'
 import fs from 'node:fs'
 import common from '../../../lib/common/common.js'
 
-const DATA_DIR = './data/ZZZ_NoteData'
+import { isLedgerMonth, readLedgerCache, saveLedgerCache } from './ledgerZzzCache.js'
 
 /** 调频道具名称 */
 const TICKET_NAME = {
@@ -20,7 +21,7 @@ const TICKET_NAME = {
 /**
  * 绝区零绳网月报（菲林）查询
  * 数据查询方式与 model/ledger.js 保持一致：
- * 当前月用 MysInfo.get 查询，历史三个月用 MysApi 自动保存，
+ * 交互查询复用当前角色的个人 CK，历史三个月自动保存，
  * 统计页读取本地保存的 NoteData 数据。
  */
 export default class LedgerZzz extends base {
@@ -50,19 +51,50 @@ export default class LedgerZzz extends base {
     ]
   }
 
+  /** 按当前查询对象和角色选一次个人 CK，后续请求复用。 */
+  async initPersonalQuery() {
+    const user = await NoteUser.create(this.e)
+    const target = this.e.at ? await NoteUser.create(this.e.at) : user
+    const uid = String(target.getUid('zzz') || '')
+    const ckUser = uid && Object.values(target.mysUsers || {}).find(account => account?.ck && account.ownUid(uid, 'zzz'))
+    if (!ckUser) {
+      if (this.e.noTips !== true) await this.e.reply('当前绝区零角色未绑定可用的个人 Cookie。')
+      return false
+    }
+
+    this.e.uid = uid
+    this.mysInfo = new MysInfo(this.e)
+    this.mysInfo.uid = uid
+    this.mysInfo.ckUser = ckUser
+    this.mysInfo.ckInfo = { ...ckUser.getCkInfo('zzz'), uid }
+    this.mysApi = new MysApi(uid, ckUser.ck, { game: 'zzz', device: ckUser.device })
+    return uid
+  }
+
+  async queryPersonal(type, data = {}) {
+    const res = await this.mysApi.getData(type, data)
+    return this.mysInfo.checkCode(res, type, this.mysApi, data)
+  }
+
   /** 菲林月报 */
   async get() {
     this.getMonth()
     if (!this.month) return false
 
-    let res = await MysInfo.get(this.e, 'ledger', { month: this.month })
-    if (!res || res.retcode !== 0) return false
+    const uid = await this.initPersonalQuery()
+    if (!uid) return false
 
-    this.e.nowData = res.data
-    let data = this.dealData(res.data)
+    const res = await this.queryPersonal('ledger', { month: this.month })
+    const fresh = res?.retcode === 0 && isLedgerMonth(res.data, uid, this.month)
+    const cached = fresh ? null : readLedgerCache(uid)[this.month.slice(0, 4)]?.[Number(this.month.slice(4))]
+    if (!fresh && !cached) return false
+    if (!fresh) await this.e.reply('所选月份未能刷新，以下为已缓存的菲林数据。')
+
+    this.e.nowData = fresh ? res.data : null
+    let data = this.dealData(fresh ? res.data : cached)
     data.tickets = await this.getTickets()
 
-    await this.saveLedger(this.e.uid)
+    if (fresh) await this.saveLedger(uid, this.mysInfo.ckUser)
 
     return data
   }
@@ -111,10 +143,32 @@ export default class LedgerZzz extends base {
     return idx >= 0 ? idx + 1 : 0
   }
 
-  /** 用户头像，优先使用QQ头像 */
+  /** 头像与菲林查询使用同一个目标；@ 查询不回退到发令者。 */
   getAvatar(data = {}) {
-    let e = this.e || {}
-    let userId = e?.user_id
+    const e = this.e || {}
+    if (e.at) {
+      const target = String(e.at)
+      let member
+      try {
+        member = e.group?.pickMember?.(e.at) ?? e.bot?.pickMember?.(e.group_id, e.at)
+      } catch {}
+      const direct = member?.avatar
+      if (typeof direct === 'string' && direct.trim()) return direct
+      const rawId = String(member?.user_id || target)
+      const prefix = String(e.self_id) + ':'
+      const id = rawId.startsWith(prefix) ? rawId.slice(prefix.length) : rawId
+      const appId = e.bot?.info?.appid
+      if (/^[0-9a-f]{32}$/i.test(id) && /^\d+$/.test(String(appId))) {
+        return `https://q.qlogo.cn/qqapp/${appId}/${id}/0`
+      }
+      if (/^\d{5,12}$/.test(id)) return `https://q1.qlogo.cn/g?b=qq&nk=${id}&s=640`
+      try {
+        const url = member?.getAvatarUrl?.()
+        if (typeof url === 'string' && url.trim()) return url
+      } catch {}
+      return data?.role_info?.avatar || ''
+    }
+    const userId = e.user_id
     let avatar = [e?.sender?.avatar, e?.member?.avatar, e?.friend?.avatar].find((item) => {
       return typeof item === 'string' && item
     })
@@ -188,7 +242,7 @@ export default class LedgerZzz extends base {
 
   /** 查询当前调频道具（母带等） */
   async getTickets() {
-    let res = await MysInfo.get(this.e, 'tickets')
+    let res = await this.queryPersonal('tickets')
     if (!res || res.retcode !== 0 || !Array.isArray(res.data?.tickets)) return []
 
     return res.data.tickets.map((item) => ({
@@ -206,52 +260,29 @@ export default class LedgerZzz extends base {
     }
     if (!ck || lodash.isEmpty(ck)) return false
 
-    let dataPath = `${DATA_DIR}/${uid}.json`
-    let NoteData = {}
-    if (fs.existsSync(dataPath)) {
-      try {
-        NoteData = JSON.parse(fs.readFileSync(dataPath, 'utf8')) || {}
-      } catch (error) {
-        NoteData = {}
-      }
-    }
+    let NoteData = readLedgerCache(uid)
 
     let NowYear = Number(moment().year())
     let NowMonth = Number(moment().month()) + 1
     let monthArr = [11, 12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].splice(NowMonth - 1, 3)
 
+    const fresh = []
     for (let month of monthArr) {
       let year = NowYear
       if (NowMonth <= 2 && month >= 11) year--
 
-      if (!NoteData[year]) NoteData[year] = {}
-
-      if (NoteData[year][month] && NowMonth != month && NoteData[year][month].isUpdate) continue
-
-      let ym = `${year}${String(month).padStart(2, '0')}`
-      let ledgerInfo
-      if (this.e.nowData && String(this.e.nowData?.data_month) === ym) {
-        ledgerInfo = this.e.nowData
-      } else {
+      const ym = `${year}${String(month).padStart(2, '0')}`
+      let ledgerInfo = this.e.nowData
+      if (!isLedgerMonth(ledgerInfo, uid, ym)) {
+        if (NowMonth !== month && NoteData[year]?.[month]?.isUpdate) continue
         ledgerInfo = await this.zzzLedger(uid, ck, ym, isTask)
-        if (!ledgerInfo) continue
       }
-
-      if (NowMonth != month) ledgerInfo.isUpdate = true
-      NoteData[year][month] = ledgerInfo
+      if (!isLedgerMonth(ledgerInfo, uid, ym)) continue
+      fresh.push(NowMonth !== month ? { ...ledgerInfo, isUpdate: true } : ledgerInfo)
       await common.sleep(100)
     }
 
-    try {
-      fs.mkdirSync(DATA_DIR, { recursive: true })
-      fs.writeFileSync(dataPath, JSON.stringify(NoteData, '', '\t'))
-    } catch (error) {
-      logger.error(`[菲林月报]保存数据失败：${error.message}`)
-      return false
-    }
-
-    logger.mark(`[菲林月报][自动保存] uid:${uid} 数据已保存`)
-    return NoteData
+    return saveLedgerCache(uid, fresh)
   }
 
   /** 查询指定月份数据（任务模式复用 ck） */
@@ -262,7 +293,7 @@ export default class LedgerZzz extends base {
       ledgerInfo = await mysApi.getData('ledger', { month })
       ledgerInfo = await new MysInfo(this.e).checkCode(ledgerInfo, 'ledger', mysApi, { month }, isTask)
     } else {
-      ledgerInfo = await MysInfo.get(this.e, 'ledger', { month })
+      ledgerInfo = await this.queryPersonal('ledger', { month })
     }
 
     if (!ledgerInfo || ledgerInfo.retcode != 0) return false
@@ -273,11 +304,10 @@ export default class LedgerZzz extends base {
   async ledgerCount() {
     this.model = 'ledgerZzzCount'
 
-    let mysInfo = await MysInfo.init(this.e, 'ledger')
-    let uid = mysInfo?.uid
+    const uid = await this.initPersonalQuery()
     if (!uid) return false
 
-    let NoteData = await this.saveLedger(uid)
+    let NoteData = await this.saveLedger(uid, this.mysInfo.ckUser)
     if (!NoteData) return false
 
     let list = []
@@ -323,19 +353,10 @@ export default class LedgerZzz extends base {
 
     this.model = 'ledgerZzzCount'
 
-    let mysInfo = await MysInfo.init(this.e, 'ledger')
-    let uid = mysInfo?.uid
+    const uid = await this.initPersonalQuery()
     if (!uid) return false
 
-    let dataPath = `${DATA_DIR}/${uid}.json`
-    let NoteData = {}
-    if (fs.existsSync(dataPath)) {
-      try {
-        NoteData = JSON.parse(fs.readFileSync(dataPath, 'utf8')) || {}
-      } catch (error) {
-        NoteData = {}
-      }
-    }
+    let NoteData = readLedgerCache(uid)
 
     if (!NoteData || lodash.isEmpty(NoteData)) {
       this.e.reply(['暂无菲林数据，请先发送 %菲林', segment.button([

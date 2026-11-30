@@ -1,10 +1,9 @@
 import plugin from '../../../lib/plugins/plugin.js'
 import { PayData, renderImg } from '../model/payLogData.js'
-import NoteUser from '../model/mys/NoteUser.js'
-import url from 'url'
 import fs from 'fs'
 import path from 'path'
 import yaml from 'yaml'
+import NoteUser from '../model/mys/NoteUser.js'
 
 export class payLog extends plugin {
   dirPath = path.resolve('./data/payLog/')
@@ -22,10 +21,6 @@ export class payLog extends plugin {
           fnc: 'payLog'
         },
         {
-          reg: '^#?更新(充值|消费)(记录|统计)$',
-          fnc: 'updatePayLog'
-        },
-        {
           // 优先级高于抽卡记录，但是发送抽卡链接时不会抢指令，对比过米游社链接和抽卡链接，该字段为米游社链接字段
           reg: '(.*)(user-game-search|bill-record-user|customer-claim|player-log|user.mihoyo.com)(.*)',
           fnc: 'getAuthKey'
@@ -41,8 +36,7 @@ export class payLog extends plugin {
   async payLog (e) {
     // 判断是否存有已经生成的数据
     if (!fs.readdirSync(this.dirPath, 'utf-8').includes(e.user_id + '.yaml')) {
-      // 如果没有则判断是否已经缓存了authkey，这个主要针对使用抽卡链接的，和苹果用户
-      await this.updatePayLog()
+      this.reply('请先发送【#刷新充值记录】获取数据')
       return true
     }
 
@@ -112,54 +106,17 @@ export class payLog extends plugin {
     // 存储数据
     await this.writeData(imgData)
     await redis.setEx(`Yz:genshin:mys:qq-uid:${this.e.user_id}`, 3600 * 24 * 30, imgData.uid)
-    await redis.setEx(`Yz:genshin:payLog:${imgData.uid}`, 3600 * 24, this.authKey)
     return true
   }
 
-  /** 更新充值统计 */
-  async updatePayLog (e) {
-    // 读一下uid
-    let uid = await redis.get(`Yz:genshin:mys:qq-uid:${this.e.user_id}`)
-    if (uid) {
-      let mainUid = await this.isMain(this.e.user_id)
-      if (mainUid) uid = mainUid
-      // 读米游社链接的authkey
-      // 读抽卡链接的authkey
-      this.authKey = await redis.get(`Yz:genshin:payLog:${uid}`) || await redis.get(`Yz:genshin:gachaLog:url:${uid}`)
-      if (this.authKey) {
-        this.reply('正在获取数据,可能需要30s')
-        let imgData = await new PayData(this.authKey).filtrateData()
-        if (imgData?.errorMsg) {
-          this.reply(imgData.errorMsg)
-        } else {
-          let img = await renderImg(imgData)
-          this.reply(img)
-          await this.writeData(imgData)
-        }
-        return true
-      } else {
-        this.reply(['请私聊发送米游社链接，可以发送【#充值统计帮助】查看链接教程',
-        segment.button([
-          { text: "充值帮助", callback: "#充值统计帮助" },
-        ])])
-      }
-    } else {
-      this.reply(['请私聊发送米游社链接，可以发送【#充值统计帮助】查看链接教程',
-      segment.button([
-        { text: "充值帮助", callback: "#充值统计帮助" },
-      ])])
-    }
-    return true
+  /** 判断主 UID；供已有充值统计查询使用。 */
+  async isMain (id, game = 'gs') {
+    const user = await NoteUser.create(id)
+    return user.getCkUid(game)
   }
 
   payLogHelp (e) {
     e.reply("先发「#扫码登录」，使用米游社或扫码器扫描二维码登录后，再发「#刷新充值记录」或「*刷新充值记录」获取原神/星铁充值记录。")
-  }
-
-  /** 判断主uid，若没有则返回false,有则返回主uid */
-  async isMain (id, game = 'gs') {
-    let user = await NoteUser.create(id)
-    return user.getCkUid(game)
   }
 
   /** 存储数据 */

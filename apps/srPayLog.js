@@ -1,9 +1,9 @@
 import plugin from '../../../lib/plugins/plugin.js'
 import { SrPayData, renderImg } from '../model/srPayLogData.js'
-import NoteUser from '../model/mys/NoteUser.js'
 import fs from 'fs'
 import path from 'path'
 import yaml from 'yaml'
+import NoteUser from '../model/mys/NoteUser.js'
 import { inspectRecordLink } from '../model/recordLinkType.js'
 
 export class srPayLog extends plugin {
@@ -22,10 +22,6 @@ export class srPayLog extends plugin {
           fnc: 'payLog'
         },
         {
-          reg: '^#?更新(星铁|星穹铁道)?(充值|消费|古老梦华)(记录|统计)$',
-          fnc: 'updatePayLog'
-        },
-        {
           reg: '(.*)(self-help-query|hkrpg_self_help_inquiry|user-game-search|bill-record-user|customer-claim|player-log|auth_appid=csc|user\\.mihoyo\\.com)(.*)',
           fnc: 'getAuthKey'
         },
@@ -39,7 +35,7 @@ export class srPayLog extends plugin {
 
   async payLog (e) {
     if (!fs.readdirSync(this.dirPath, 'utf-8').includes(e.user_id + '.yaml')) {
-      await this.updatePayLog()
+      this.reply('请先发送【*刷新充值记录】获取数据')
       return true
     }
 
@@ -107,54 +103,17 @@ export class srPayLog extends plugin {
 
     await this.writeData(imgData)
     await redis.setEx(`Yz:starrail:mys:qq-uid:${this.e.user_id}`, 3600 * 24 * 30, imgData.uid)
-    await redis.setEx(`Yz:starrail:payLog:${imgData.uid}`, 3600 * 24, this.authKey)
-    if (region) {
-      await redis.setEx(`Yz:starrail:payLogRegion:${imgData.uid}`, 3600 * 24 * 30, region)
-    }
     return true
   }
 
-  async updatePayLog (e) {
-    let uid = await redis.get(`Yz:starrail:mys:qq-uid:${this.e.user_id}`)
-
-    if (uid) {
-      let mainUid = await this.isMain(this.e.user_id)
-      if (mainUid) uid = mainUid
-
-      this.authKey = await redis.get(`Yz:starrail:payLog:${uid}`)
-
-      if (this.authKey) {
-        this.reply('正在获取星铁数据,可能需要30s')
-
-        const region = this.e.region || await redis.get(`Yz:starrail:payLogRegion:${uid}`) || ''
-        let imgData = await new SrPayData(this.authKey, uid, region).filtrateData()
-
-        if (imgData?.errorMsg) {
-          this.reply(imgData.errorMsg)
-        } else {
-          let img = await renderImg(imgData)
-          this.reply(img)
-          await this.writeData(imgData)
-        }
-
-        return true
-      } else {
-        this.reply('请先通过小逍遥的【#刷新星铁充值记录】获取一次星铁充值数据')
-      }
-    } else {
-      this.reply('请先通过小逍遥的【#刷新星铁充值记录】获取一次星铁充值数据')
-    }
-
-    return true
+  /** 判断主 UID；供已有星铁充值统计查询使用。 */
+  async isMain (id, game = 'sr') {
+    const user = await NoteUser.create(id)
+    return user.getCkUid(game)
   }
 
   payLogHelp (e) {
     e.reply("先发「#扫码登录」，使用米游社或扫码器扫描二维码登录后，再发「#刷新充值记录」或「*刷新充值记录」获取原神/星铁充值记录。")
-  }
-
-  async isMain (id, game = 'sr') {
-    let user = await NoteUser.create(id)
-    return user.getCkUid(game)
   }
 
   async writeData (imgData) {
