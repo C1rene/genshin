@@ -304,7 +304,7 @@ export default class MysApi {
         }
       }
 
-      const supportedGames = ['gs', 'sr', 'zzz', 'wd', 'bh3', 'bh2']
+      const supportedGames = ['gs', 'sr', 'zzz', 'wd', 'bh3', 'bh2', 'pet']
       const requestedGame = supportedGames.includes(game) ? game : ''
       const roleForUid = roleRecords.find(item => item.uid && String(item.uid) === String(uid || ''))
       const roleForBiz = roleRecords.find(item => getGameFromBiz(item.game_biz))
@@ -485,6 +485,7 @@ export default class MysApi {
     const isSr = this.game == 'sr'
     const isZzz = this.game == 'zzz'
     const isWd = this.game == 'wd'
+    const isPet = this.game == 'pet'
     if (isWd) {
       switch (_uid.slice(0, -7)) {
         case '11':
@@ -507,6 +508,17 @@ export default class MysApi {
         case '17':
           return 'prod_gf_sg'// 港澳台服
       }
+    } else if (isPet) {
+      switch (_uid.slice(0, -8)) {
+        case '6':
+          return 'prod_official_us'// 美服
+        case '7':
+          return 'prod_official_eu'// 欧服
+        case '8':
+          return 'prod_official_asia'// 亚服
+        case '9':
+          return 'prod_official_cht'// 港澳台服
+      }
     } else {
       switch (_uid.slice(0, -8)) {
         case '5':
@@ -522,7 +534,7 @@ export default class MysApi {
           return isSr ? 'prod_official_cht' : 'os_cht'// 港澳台服
       }
     }
-    return isWd ? 'cn_prod_gf01' : (isZzz || isSr) ? 'prod_gf_cn' : 'cn_gf01'// 官服
+    return isWd ? 'cn_prod_gf01' : isPet ? 'prod_gf_cn' : (isZzz || isSr) ? 'prod_gf_cn' : 'cn_gf01'// 官服
   }
 
   async getData(type, data = {}, cached = false, refreshed = false) {
@@ -754,7 +766,7 @@ export default class MysApi {
       client = header_os
     }
 
-    let signgame = this.game == 'gs' ? 'hk4e' : this.game == 'sr' ? 'hkrpg' : this.game == 'zzz' ? 'zzz' : this.game == 'bh3' ? 'bh3' : this.game == 'bh2' ? 'bh2' : 'nxx'
+    let signgame = this.game == 'gs' ? 'hk4e' : this.game == 'sr' ? 'hkrpg' : this.game == 'zzz' ? 'zzz' : this.game == 'pet' ? 'hyg' : this.game == 'bh3' ? 'bh3' : this.game == 'bh2' ? 'bh2' : 'nxx'
     let x_rpc = {
       'x-rpc-device_model': modelName,
       'x-rpc-device_name': deviceName,

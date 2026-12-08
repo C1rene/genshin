@@ -88,6 +88,7 @@ export function getGameFromBiz(value) {
   if (biz.startsWith('bh3')) return 'bh3'
   if (biz.startsWith('bh2')) return 'bh2'
   if (biz.startsWith('nxx')) return 'wd'
+  if (biz.startsWith('hyg')) return 'pet'
   return ''
 }
 

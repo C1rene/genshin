@@ -94,7 +94,7 @@ export default class MysInfo {
   static async getUid (e, matchMsgUid = true) {
     let user = await NoteUser.create(e)
     const game = e?.game || (e?.isSr ? 'sr' : 'gs')
-    let gametype = game == 'gs' ? '#' : game == 'sr' ? '*' : game == 'zzz' ? '%' : game == 'wd' ? '&' : game == 'bh3' ? '!' : '￥'
+    let gametype = ({ gs: '#', sr: '*', zzz: '%', wd: '&', bh3: '!', bh2: '￥', pet: '，', hna: '。' })[game] || '#'
     if (e.uid && matchMsgUid) {
       /** 没有绑定的自动绑定 */
       return user.autoRegUid(e.uid, game)
@@ -119,7 +119,9 @@ export default class MysInfo {
 
     let matchUid = (msg = '') => {
       let ret
-      if (game == 'bh2') {
+      if (game == 'pet' || game == 'hna') {
+        ret = /[1-9][0-9]{8}/g.exec(msg)
+      } else if (game == 'bh2') {
         ret = /[1-9][0-9]{5,7}/g.exec(msg)
       } else if (game == 'bh3') {
         ret = /[1-9][0-9]{7,9}/g.exec(msg)
@@ -128,7 +130,7 @@ export default class MysInfo {
       } else if (game == 'zzz') {
         ret = /(1[0-9]|[1-9])[0-9]{8}|[1-9][0-9]{7}/g.exec(msg)
       } else {
-        ret = /(18|[1-9])[0-9]{8}/g.exec(msg)
+        ret = /(1[0-9]|[1-9])[0-9]{8}/g.exec(msg)
       }
       if (!ret) return false
       return ret[0]
@@ -344,7 +346,7 @@ export default class MysInfo {
     if (this.e.noTips === true) return
 
     const game = this.e?.game || (this.e?.isSr ? 'sr' : 'gs')
-    let gametype = game == 'gs' ? '#' : game == 'sr' ? '*' : game == 'zzz' ? '%' : game == 'wd' ? '&' : game == 'bh3' ? '!' : '￥'
+    let gametype = ({ gs: '#', sr: '*', zzz: '%', wd: '&', bh3: '!', bh2: '￥', pet: '，', hna: '。' })[game] || '#'
 
     if (!this.uid) {
       this.e.reply([`请先${gametype}绑定uid`, segment.button([
@@ -388,7 +390,7 @@ export default class MysInfo {
   }
 
   async checkCode (res, type, mysApi = {}, data = {}, isTask = false) {
-    let gametype = this.e.game == 'zzz' ? '%' : this.e.game == 'sr' ? '*' : '#'
+    let gametype = ({ gs: '#', sr: '*', zzz: '%', wd: '&', bh3: '!', bh2: '￥', pet: '，', hna: '。' })[this.e?.game] || '#'
     this.mysButton = segment.button([
       { text: '米游社', link: 'https://miyoushe.com' },
       { text: '#ck帮助', callback: '#ck帮助' }

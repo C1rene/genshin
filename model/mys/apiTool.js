@@ -905,6 +905,84 @@ export default class apiTool {
           }
         }
       },
+      // 星布谷地复用 DeviceManager 的按 ltuid 设备档案与通用 BBS getFp；这里不复制上游固定设备字段。
+      pet: {
+        ...(this.server === 'prod_gf_cn' ? {
+          UserGame: {
+            url: `${host}binding/api/getUserGameRolesByCookie`,
+            query: `game_biz=hyg_cn&region=${this.server}&game_uid=${this.uid}`
+          },
+          sign: {
+            url: `${host}event/luna/hyg/sign`,
+            body: { act_id: 'e202611241658231', region: this.server, uid: this.uid, lang: 'zh-cn' },
+            types: 'sign'
+          },
+          sign_info: {
+            url: `${host}event/luna/hyg/info`,
+            query: `lang=zh-cn&act_id=e202611241658231&region=${this.server}&uid=${this.uid}`,
+            types: 'sign'
+          },
+          sign_home: {
+            url: `${host}event/luna/hyg/home`,
+            query: 'lang=zh-cn&act_id=e202611241658231',
+            types: 'sign'
+          },
+          exchange: {
+            url: `${pass_api}account/ma-cn-session/app/exchange`,
+            body: {
+              src_token: { token: data.token, token_type: 1 },
+              mid: data.mid,
+              dst_token_type: data.type
+            },
+            types: 'exchange'
+          },
+          useCdk: {
+            url: 'https://hyg-sdk.mihoyo.com/common/apicdkey/api/webExchangeCdkeyRisk',
+            body: {
+              cdkey: data.cdk,
+              game_biz: 'hyg_cn',
+              lang: 'zh-cn',
+              region: this.server,
+              uid: this.uid
+            }
+          }
+        } : {
+          UserGame: {
+            url: `${host}binding/api/getUserGameRolesByCookie`,
+            query: `game_biz=hyg_global&region=${this.server}&game_uid=${this.uid}`
+          },
+          sign: {
+            url: `${hostRecord}event/luna/hyg/os/sign`,
+            body: { act_id: 'e202611201450041', lang: 'zh-cn' },
+            types: 'sign'
+          },
+          sign_info: {
+            url: `${hostRecord}event/luna/hyg/os/info`,
+            query: 'lang=zh-cn&act_id=e202611201450041',
+            types: 'sign'
+          },
+          sign_home: {
+            url: `${hostRecord}event/luna/hyg/os/home`,
+            query: 'lang=zh-cn&act_id=e202611201450041',
+            types: 'sign'
+          },
+          getBySToken: {
+            url: `${pass_api_os}account/ma-passport/token/getBySToken?lrsag=1`,
+            body: { dst_token_types: [2, 4] },
+            types: 'getBySToken'
+          },
+          useCdk: {
+            url: 'https://hyg-sdk-os.hoyoverse.com/common/apicdkey/api/webExchangeCdkeyRisk',
+            body: {
+              cdkey: data.cdk,
+              game_biz: 'hyg_global',
+              lang: 'zh-cn',
+              region: this.server,
+              uid: this.uid
+            }
+          }
+        })
+      },
       bh3: {
         bh3_cn: {
           url: 'https://api-takumi.mihoyo.com/binding/api/getUserGameRolesByCookie',

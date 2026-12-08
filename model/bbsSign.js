@@ -182,10 +182,12 @@ export default class BBsSign extends base {
         }
 
         let data = BbsSign.getDataList(name)
+        // 有权限用户手动执行全部社区或单社区签到，统一以每个社区累计成功点赞15次为目标。
+        let likeTarget = 15
         let list = []
         for (let sk of Object.values(sks)) {
             const verificationUser = VerificationStats.context(e, e.user_id, { qq: sk.userId, community: true, cookie: sk.sk, ltuid: sk.stuid })
-            let res = await BbsSign.getbbsSign(sk, data, 10, verificationUser)
+            let res = await BbsSign.getbbsSign(sk, data, likeTarget, verificationUser)
             if (Object.keys(sks).length > 1 && res?.message)
                 res.message = `**通行证ID: ${sk.stuid}**\n${res.message}`
             list.push(res)
@@ -213,7 +215,7 @@ export default class BBsSign extends base {
                 let messages = []
                 for (let sk of Object.values(sks)) {
                     let verificationUser = VerificationStats.context(e, qq, { qq, community: true, cookie: sk.sk, ltuid: sk.stuid })
-                    let res = await BbsSign.getbbsSign(sk, forumData, 10, verificationUser)
+                    let res = await BbsSign.getbbsSign(sk, forumData, 15, verificationUser)
                     if (Object.keys(sks).length > 1)
                         messages.push(`**通行证ID: ${sk.stuid}**\n${res?.message || '无结果'}`)
                     else
@@ -229,7 +231,7 @@ export default class BBsSign extends base {
         return results
     }
 
-    async getbbsSign(sk, forumData, likeTarget = 10, verificationUser = {}) {
+    async getbbsSign(sk, forumData, likeTarget = 15, verificationUser = {}) {
         let message = ''
         let retcode = 0
         const qq = sk.userId
@@ -246,7 +248,7 @@ export default class BBsSign extends base {
             this.device_fp = device_fp
 
             for (let forumItem of forumData) {
-                const forumLikeTarget = 10
+                const forumLikeTarget = Math.max(0, Math.floor(Number(likeTarget) || 0))
                 const forumLikeAttemptLimit = 20
                 const forumId = forumItem?.signId ?? forumItem?.id
                 let forumVote = BbsSignCache.getForumLikes(qq, mysUid, forumId)
@@ -499,7 +501,7 @@ export default class BBsSign extends base {
 
             // 仅自动米币签到任务中，主人账号升级为完整 #mys全部签到。
             if (item.ownerFull) {
-                let res = await this.getbbsSign(item.sk, forums, 10, verificationUser)
+                let res = await this.getbbsSign(item.sk, forums, 15, verificationUser)
                 await this.result(res, item.sk.userId)
                 continue
             }

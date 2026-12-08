@@ -119,6 +119,7 @@ export class sign extends plugin {
     }
 
     async sign(e) {
+        if (e?.game === 'hna') return e.reply('因缘精灵游戏每日签到接口尚未接入；如需社区签到，请使用【#mys因缘签到】')
         if (!await this.checkAccess(e, 'game')) return
         if (!SignQueue.tryAcquire(e.user_id, 'game'))
             return e.reply('前置签到正在执行中')

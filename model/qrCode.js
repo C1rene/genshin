@@ -45,7 +45,7 @@ export default class qrCode extends base {
 
     async getStoken(e, qrCode, includeIncomplete = false) {
         let sign = qrCode == true ? true : false
-        let type = e.game == 'zzz' ? '%' : e.game == 'sr' ? '*' : '#'
+        let type = e.game == 'pet' ? '，' : e.game == 'zzz' ? '%' : e.game == 'sr' ? '*' : '#'
         let sks = await Cfg.getsks(false, e.user_id, sign, includeIncomplete)
         if (_.isEmpty(sks)) {
             e.reply([`未找到可用的 Stoken，请先使用【${type}绑定sk】绑定，或确认其他插件已写入 Stoken 数据`, segment.button([

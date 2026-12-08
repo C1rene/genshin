@@ -11,14 +11,16 @@ sr:{mark:'*'},
 zzz:{mark:'%'},
 wd:{mark:'&'},
 bh3:{mark:'!'},
-bh2:{mark:'￥'}
+bh2:{mark:'￥'},
+pet:{mark:'，'},
+hna:{mark:'。'}
 } }}
 
 
 <div class="uid-list">
   {{each uids game}}
   {{set mark = gameMap[game.key]?.mark}}
-  {{set Game = game.key == 'bh2' ? 'Bh2' : game.key == 'bh3' ? 'Bh3' : game.key == 'wd' ? 'Wd' : game.key == 'zzz' ? 'ZZZero': game.key == 'sr' ? 'StarRail' : 'genshin'}}
+  {{set Game = game.key == 'pet' ? 'genshin' : game.key == 'hna' ? 'genshin' : game.key == 'bh2' ? 'Bh2' : game.key == 'bh3' ? 'Bh3' : game.key == 'wd' ? 'Wd' : game.key == 'zzz' ? 'ZZZero': game.key == 'sr' ? 'StarRail' : 'genshin'}}
   <div class="game-cont">
     <div class="game-title">
       <strong>{{mark}}{{game.name}}</strong>
@@ -62,11 +64,18 @@ bh2:{mark:'￥'}
       </div>
       {{/each}}
       {{else}}
-      <div class="no-uid">暂无uid，请
+      <div class="no-uid">暂无uid，
+        {{if game.key == 'pet' || game.key == 'hna'}}
+        请发送
+        <nobr>{{mark}}绑定123456789</nobr>
+        来绑定UID
+        {{else}}
+        请
         <nobr>#扫码登录</nobr>
         或发送CK或通过
         <nobr>{{mark}}绑定{{(game.key == 'gs' || game.key == 'sr') ? 123456789 : 12345678}}</nobr>
         来绑定UID
+        {{/if}}
       </div>
       {{/if}}
     </div>
@@ -83,6 +92,8 @@ bh2:{mark:'￥'}
     <nobr>&</nobr>
     <nobr>!</nobr>
     <nobr>￥</nobr>
+    <nobr>，</nobr>
+    <nobr>。</nobr>
     各游戏命令开头
   </li>
   <li>
@@ -96,6 +107,8 @@ bh2:{mark:'￥'}
     <nobr>&</nobr>
     <nobr>!</nobr>
     <nobr>￥</nobr>
+    <nobr>，</nobr>
+    <nobr>。</nobr>
     <nobr>绑定123456789</nobr>
     绑定uid
   </li>
@@ -106,6 +119,8 @@ bh2:{mark:'￥'}
     <nobr>&</nobr>
     <nobr>!</nobr>
     <nobr>￥</nobr>
+    <nobr>，</nobr>
+    <nobr>。</nobr>
     <nobr>删除uid1</nobr>
     删除指定序号uid
   </li>
@@ -116,6 +131,8 @@ bh2:{mark:'￥'}
     <nobr>&</nobr>
     <nobr>!</nobr>
     <nobr>￥</nobr>
+    <nobr>，</nobr>
+    <nobr>。</nobr>
     <nobr>我的ck</nobr>
     查看ck信息
   </li>
@@ -126,6 +143,8 @@ bh2:{mark:'￥'}
     <nobr>&</nobr>
     <nobr>!</nobr>
     <nobr>￥</nobr>
+    <nobr>，</nobr>
+    <nobr>。</nobr>
     <nobr>删除ck</nobr>
     删除当前ck
   </li>

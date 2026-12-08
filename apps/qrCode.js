@@ -23,11 +23,7 @@ export class qrCode extends plugin {
                     fnc: 'upAllCookie'
                 },
                 {
-                    reg: '^#?(原神|星铁|绝区零)?(刷新|更新)(c|C)(oo)?k(ie)?$',
-                    fnc: 'upCookie'
-                },
-                {
-                    reg: '^#?(原神|星铁|绝区零)?绑定(s|S)(to)?k(en)?$',
+                    reg: '^#?(原神|星铁|绝区零|星布)?绑定(s|S)(to)?k(en)?$',
                     fnc: 'bindStoken'
                 },
                 {
@@ -39,7 +35,7 @@ export class qrCode extends plugin {
                     fnc: 'getStoken'
                 },
                 {
-                    reg: '^#?(原神|星铁|绝区零)?(s|S)(to)?k(en)?(帮助|教程)$',
+                    reg: '^#?(原神|星铁|绝区零|星布)?(s|S)(to)?k(en)?(帮助|教程)$',
                     fnc: 'helpStoken'
                 },
                 {
@@ -51,7 +47,9 @@ export class qrCode extends plugin {
     }
 
     async helpStoken(e) {
-        let gametype = e.game == 'zzz' ? '%' : e.game == 'sr' ? '*' : '#'
+        let gametype = e.game == 'pet' ? '，' : e.game == 'zzz' ? '%' : e.game == 'sr' ? '*' : '#'
+        // 普通刷新 CK 已交由 Xiaoyao 处理；刷新按钮统一使用 #游戏名称 前缀，不再生成特殊符号前缀。
+        let refreshPrefix = e.game == 'pet' ? '#星布' : e.game == 'zzz' ? '#绝区零' : e.game == 'sr' ? '#星铁' : e.game == 'hna' ? '#因缘' : '#原神'
         let msgs = [
             '[stoken帮助]',
             '支持国服与国际服：',
@@ -59,13 +57,13 @@ export class qrCode extends plugin {
             '2、在请求头 Cookie 中找到 stuid、stoken、mid（ltoken 可选）',
             '3、自行构造如下格式的 Stoken 信息：',
             '{"stuid":"抓取的stuid","stoken":"抓取的stoken","mid":"抓取的mid"}',
-            '4、先绑定对应游戏 UID，再发送“绑定sk”指令',
+            '4、先绑定对应游戏 UID，再发送“绑定sk”指令（星布谷地使用中文逗号前缀）',
             '5、按提示发送 Stoken 信息，绑定成功后可使用“刷新ck”换取 Cookie',
             '也可以由其他插件将 Stoken 记录写入本插件的 yaml 账号数据。'
         ]
         return e.reply([msgs.join('\n'), segment.button([
             { text: `${gametype}绑定sk`, callback: `${gametype}绑定sk` },
-            { text: `${gametype}刷新ck`, callback: `${gametype}刷新ck` }
+            { text: `${refreshPrefix}刷新ck`, callback: `${refreshPrefix}刷新ck` }
         ])])
     }
 

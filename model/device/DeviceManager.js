@@ -224,6 +224,7 @@ export default class DeviceManager {
 
   static async requestDeviceFp(profile, options = {}) {
     const { default: MysApi } = await import('../mys/mysApi.js')
+    // Pet 使用通用 BBS Device FP 接口，但设备档案仍以 pet 的 server/biz 和 ltuid 作为上下文。
     const game = ['gs', 'sr', 'zzz', 'bh3', 'bh2', 'wd', 'bbs'].includes(options.game) ? options.game : 'bbs'
     const server = options.server || (options.isOs ? 'os_usa' : 'cn_gf01')
     const biz = options.biz || (options.isOs ? 'hk4e_global' : 'hk4e_cn')
@@ -366,7 +367,7 @@ export default class DeviceManager {
       const preferredDeviceId = mysUser?.device || ''
       const selectedGame = options.game || (mysUser?.uids?.gs?.[0] ? 'gs' : mysUser?.uids?.sr?.[0] ? 'sr' : mysUser?.uids?.zzz?.[0] ? 'zzz' : 'bbs')
       const selectedUid = options.uid || mysUser?.uids?.[selectedGame]?.[0] || ltuid
-      const isOs = options.isOs || mysUser?.type === 'hoyolab' || /(?:os_(?:usa|euro|asia|cht)|prod_(?:official_(?:usa|eur|asia|cht|tw|hk|kr)|gf_(?:us|usa|eu|eur|jp|sg|asia|cht|tw|hk|kr))|global)/i.test(`${options.server || ''} ${options.biz || ''}`)
+      const isOs = options.isOs || mysUser?.type === 'hoyolab' || /(?:os_(?:usa|euro|asia|cht)|prod_(?:official_(?:us|usa|eu|eur|asia|cht|tw|hk|kr)|gf_(?:us|usa|eu|eur|jp|sg|asia|cht|tw|hk|kr))|global)/i.test(`${options.server || ''} ${options.biz || ''}`)
       const server = isOs
         ? (options.server && !/(?:cn_|_cn|prod_gf_cn)/i.test(options.server) ? options.server : 'os_usa')
         : (options.server || 'cn_gf01')
@@ -377,6 +378,7 @@ export default class DeviceManager {
         bh3: isOs ? 'bh3_global' : 'bh3_cn',
         bh2: isOs ? 'bh2_global' : 'bh2_cn',
         wd: isOs ? 'wd_global' : 'wd_cn',
+        pet: isOs ? 'hyg_global' : 'hyg_cn',
         bbs: isOs ? 'hk4e_global' : 'hk4e_cn'
       }[selectedGame] || (isOs ? 'hk4e_global' : 'hk4e_cn')
       const biz = isOs
@@ -552,7 +554,7 @@ export default class DeviceManager {
   }
 
   static async registerDevice(ltuid, cookie, record, options = {}) {
-    if (!this.isCookieToken(cookie) || !record?.profile || options.isOs || /(?:os_|global|prod_official_(?:usa|eur|asia|cht|tw|hk|kr)|prod_gf_(?:us|usa|eu|eur|jp|sg|asia|cht|tw|hk|kr))/i.test(`${options.server || ''} ${options.biz || ''}`)) return false
+    if (!this.isCookieToken(cookie) || !record?.profile || options.isOs || /(?:os_|global|prod_official_(?:us|usa|eu|eur|asia|cht|tw|hk|kr)|prod_gf_(?:us|usa|eu|eur|jp|sg|asia|cht|tw|hk|kr))/i.test(`${options.server || ''} ${options.biz || ''}`)) return false
     try {
       const { default: MysApi } = await import('../mys/mysApi.js')
       const uid = String(options.uid || ltuid)

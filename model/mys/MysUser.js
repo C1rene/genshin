@@ -322,25 +322,25 @@ export default class MysUser extends BaseModel {
       return { status, msg }
     }
 
-    let res = null
+    const roleResponses = []
     let msg = 'error'
     for (let serv of ['mys', 'hoyolab']) {
       let roleRes = await this.getGameRole(serv)
       if (roleRes?.retcode === 0) {
-        res = roleRes
-        if (serv === 'hoyolab') {
-          this.type = 'hoyolab'
-        }
-        break
+        const list = Array.isArray(roleRes?.data?.list) ? roleRes.data.list : []
+        if (list.length) roleResponses.push({ serv, list })
+        continue
       }
-      if (roleRes.retcode * 1 === -100) {
+      if (Number(roleRes?.retcode) === -100) {
         msg = '该ck已失效，请重新登录获取'
+      } else if (roleRes?.message) {
+        msg = roleRes.message
       }
-      msg = roleRes.message || 'error'
     }
 
-    if (!res) return err(msg)
-    let playerList = res?.data?.list || []
+    if (!roleResponses.length) return err(msg)
+    this.type = roleResponses.every(item => item.serv === 'hoyolab') ? 'hoyolab' : 'mys'
+    let playerList = roleResponses.flatMap(item => item.list)
     playerList = playerList.filter(v => [
       'hk4e_cn',
       'hk4e_global',
@@ -353,10 +353,12 @@ export default class MysUser extends BaseModel {
       'nxx_tw',
       'bh3_cn',
       'bh3_global',
-      'bh2_cn'
+      'bh2_cn',
+      'hyg_cn',
+      'hyg_global'
     ].includes(v.game_biz))
     if (!playerList || playerList.length <= 0) {
-      return err('该账号尚未绑定原神、星铁、绝区零、未定、崩三或崩二角色')
+      return err('该账号尚未绑定原神、星铁、绝区零、未定、崩三、崩二或星布谷地角色')
     }
 
     this.gsUids = []
@@ -391,6 +393,9 @@ export default class MysUser extends BaseModel {
         return 'bh3'
       case 'bh2_cn':
         return 'bh2'
+      case 'hyg_cn':
+      case 'hyg_global':
+        return 'pet'
       default:
         return 'gs'
     }

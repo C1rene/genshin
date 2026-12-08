@@ -49,7 +49,7 @@ export default class MysSign extends base {
         let totalSignCount = 0
 
         for (let g of this.set.game) {
-            let name = g == 'gs' ? '原神' : g == 'sr' ? '崩坏：星穹铁道' : g == 'zzz' ? '绝区零' : g == 'bh3' ? '崩坏三' : g == 'bh2' ? '崩坏学园2' : '未定事件簿'
+            let name = g == 'gs' ? '原神' : g == 'sr' ? '崩坏：星穹铁道' : g == 'zzz' ? '绝区零' : g == 'pet' ? '星布谷地' : g == 'bh3' ? '崩坏三' : g == 'bh2' ? '崩坏学园2' : '未定事件簿'
             let gameData = {
                 name,
                 results: []
@@ -467,7 +467,7 @@ export default class MysSign extends base {
 
         let smsg = '\n'
         for (let game of this.set.game)
-            smsg += `${game == 'gs' ? '原神' : game == 'sr' ? '星铁' : game == 'zzz' ? '绝区零' : game == 'bh3' ? '崩三' : game == 'bh2' ? '崩二' : '未定'}：${uids[game].length}|`
+            smsg += `${game == 'gs' ? '原神' : game == 'sr' ? '星铁' : game == 'zzz' ? '绝区零' : game == 'pet' ? '星布谷地' : game == 'bh3' ? '崩三' : game == 'bh2' ? '崩二' : '未定'}：${uids[game].length}|`
         tips.push(smsg)
 
         tips.push(`\n未签：${noSignNum}个`)
@@ -484,7 +484,7 @@ export default class MysSign extends base {
         let invalidqq = []
 
         for (let g of this.set.game) {
-            let name = g == 'gs' ? '原神' : g == 'sr' ? '星铁' : g == 'zzz' ? '绝区零' : g == 'bh3' ? '崩三' : g == 'bh2' ? '崩二' : '未定'
+            let name = g == 'gs' ? '原神' : g == 'sr' ? '星铁' : g == 'zzz' ? '绝区零' : g == 'pet' ? '星布谷地' : g == 'bh3' ? '崩三' : g == 'bh2' ? '崩二' : '未定'
             for (let i = 0; i < uids[g].length; i++) {
                 this.ckNum = Number(i) + 1
                 let uid = uids[g][i]
@@ -531,12 +531,12 @@ export default class MysSign extends base {
         const END = moment().unix()
         let msg = `【签到任务完成】\n总耗时：${Cfg.countTime(END - START)}`
         for (let game of this.set.game)
-            msg += `\n${game == 'gs' ? '原神' : game == 'sr' ? '崩坏：星穹铁道' : game == 'zzz' ? '绝区零' : game == 'bh3' ? '崩坏三' : game == 'bh2' ? '崩坏学园2' : '未定事件簿'}：\n成功：${sucNum[game]} | 已签：${finshNum[game]} | 失败：${failNum[game]}`
+            msg += `\n${game == 'gs' ? '原神' : game == 'sr' ? '崩坏：星穹铁道' : game == 'zzz' ? '绝区零' : game == 'pet' ? '星布谷地' : game == 'bh3' ? '崩坏三' : game == 'bh2' ? '崩坏学园2' : '未定事件簿'}：\n成功：${sucNum[game]} | 已签：${finshNum[game]} | 失败：${failNum[game]}`
 
         msg += '\n失效ck：\n'
         for (let game of this.set.game)
             if (invalidNum[game] > 0)
-                msg += `${game == 'gs' ? '原神' : game == 'sr' ? '星铁' : game == 'zzz' ? '绝区零' : game == 'bh3' ? '崩三' : game == 'bh2' ? '崩二' : '未定'}：${invalidNum[game]}|`
+                msg += `${game == 'gs' ? '原神' : game == 'sr' ? '星铁' : game == 'zzz' ? '绝区零' : game == 'pet' ? '星布谷地' : game == 'bh3' ? '崩三' : game == 'bh2' ? '崩二' : '未定'}：${invalidNum[game]}|`
 
         msg += '\n'
         let qq = invalidqq.slice()
@@ -600,7 +600,8 @@ export default class MysSign extends base {
                 continue
             }
 
-            let game = ['gs', 'sr', 'zzz'].includes(gameHint) ? gameHint : ''
+            let game = ['gs', 'sr', 'zzz', 'pet'].includes(gameHint) ? gameHint : ''
+            if (!game && /^hyg_(?:cn|global)$/.test(String(sk.game_biz || ''))) game = 'pet'
             if (!game && sk.type == 'hoyolab') {
                 if (/os_/.test(sk.region)) game = 'gs'
                 else if (/official/.test(sk.region)) game = 'sr'
@@ -609,8 +610,8 @@ export default class MysSign extends base {
                 if (/cn_/.test(sk.region)) game = 'gs'
                 else if (/_cn/.test(sk.region)) game = String(sk.uid || '').length < 10 ? 'zzz' : 'sr'
             }
-            let targetUid = sk.uid || uidHint
-            if (!['gs', 'sr', 'zzz'].includes(game) || !targetUid) {
+            let targetUid = uidHint || sk.uid
+            if (!['gs', 'sr', 'zzz', 'pet'].includes(game) || !targetUid) {
                 logger.error(`[刷新CK][QQ:${qq}][ltuid:${sk.stuid}]缺少有效游戏区服或 UID`)
                 continue
             }

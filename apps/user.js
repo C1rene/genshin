@@ -29,24 +29,28 @@ export class user extends plugin {
           fnc: 'noLogin'
         },
         {
-          reg: /^#?(原神|星铁|绝区零|未定|崩三|崩二)?我的c(oo)?k(ie)?$/i,
+          reg: /^#?(原神|星铁|绝区零|未定|崩三|崩二|星布|因缘)?我的c(oo)?k(ie)?$/i,
           event: 'message',
           fnc: 'myCk'
         },
         {
-          reg: /^#?(原神|星铁|绝区零|未定|崩三|崩二)?删除c(oo)?k(ie)?$/i,
+          reg: /^#?(原神|星铁|绝区零|未定|崩三|崩二|星布|因缘)?删除c(oo)?k(ie)?$/i,
           fnc: 'delCk'
         },
         {
-          reg: /^#?(原神|星铁|绝区零|未定|崩三|崩二)?(删除|解绑)uid(\s|\+)*([0-9]{1,2})?$/i,
+          reg: /^#?(原神|星铁|绝区零|未定|崩三|崩二|星布|因缘)?(删除|解绑)uid(\s|\+)*([0-9]{1,2})?$/i,
           fnc: 'delUid'
         },
         {
-          reg: /^#(原神|星铁|绝区零|未定|崩三|崩二)?绑定(uid)?(\s|\+)*(([1-9][0-9]|[1-9])[0-9]{8}|[1-9][0-9]{5,7})$/i,
+          reg: /^#?(星布|因缘)绑定uid$/i,
+          fnc: 'promptGameUid'
+        },
+        {
+          reg: /^#(原神|星铁|绝区零|未定|崩三|崩二|星布|因缘)?绑定(uid)?(\s|\+)*(([1-9][0-9]|[1-9])[0-9]{8}|[1-9][0-9]{5,7})$/i,
           fnc: 'bingUid'
         },
         {
-          reg: /^#(原神|星铁|绝区零|未定|崩三|崩二)?(我的)?(uid)[0-9]{0,2}$/i,
+          reg: /^#(原神|星铁|绝区零|未定|崩三|崩二|星布|因缘)?(我的)?(uid)[0-9]{0,2}$/i,
           fnc: 'showUid'
         },
         {
@@ -117,6 +121,13 @@ export class user extends plugin {
       this.reply("请发送绑定的崩二uid", false, { at: true })
       return true
     }
+  }
+
+  promptGameUid() {
+    const isPet = /^#?星布/.test(this.e.msg)
+    this.setContext(isPet ? 'savePetUid' : 'saveHnaUid')
+    this.reply(`请发送绑定的${isPet ? '星布谷地' : '因缘精灵'}UID`, false, { at: true })
+    return true
   }
 
   /** 绑定uid */
@@ -205,6 +216,36 @@ export class user extends plugin {
     this.e.game = 'bh2'
     this.bingUid()
     this.finish("saveBh2Uid")
+  }
+
+  /** 绑定星布谷地 UID */
+  savePetUid() {
+    if (!this.e.msg) return
+    let uid = this.e.msg.match(/[1-9][0-9]{8}/g)
+    if (!uid) {
+      this.reply('星布谷地UID输入错误', false, { at: true })
+      return
+    }
+    this.e.msg = '#星布绑定' + this.e.msg
+    this.e.isSr = false
+    this.e.game = 'pet'
+    this.bingUid()
+    this.finish('savePetUid')
+  }
+
+  /** 绑定因缘精灵 UID */
+  saveHnaUid() {
+    if (!this.e.msg) return
+    let uid = this.e.msg.match(/[1-9][0-9]{8}/g)
+    if (!uid) {
+      this.reply('因缘精灵UID输入错误', false, { at: true })
+      return
+    }
+    this.e.msg = '#因缘绑定' + this.e.msg
+    this.e.isSr = false
+    this.e.game = 'hna'
+    this.bingUid()
+    this.finish('saveHnaUid')
   }
 
   /** 未登录ck */

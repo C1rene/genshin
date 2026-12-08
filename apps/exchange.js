@@ -173,11 +173,7 @@ export class exchange extends plugin {
           fnc: 'getCode'
         },
         {
-          reg: /^(#|\*)?(原神|星铁|绝区零)?国际服可用兑换码$/,
-          fnc: 'hoyocode'
-        },
-        {
-          reg: /^(#|\*)?(原神|星铁|绝区零)?(兑换码使用|兑换码兑换|cdk-u).*/,
+          reg: /^(#|\*)?(原神|星铁|绝区零|星布)?(兑换码使用|兑换码兑换|cdk-u).*/,
           fnc: 'useCode'
         }
       ]
@@ -244,7 +240,7 @@ export class exchange extends plugin {
       logger.info('[兑换码] 未获取到兑换码')
       return true
     }
-    let gametype = this.e.game == 'zzz' ? '%' : this.e.game == 'sr' ? '*' : '#'
+    let gametype = this.e.game == 'pet' ? '，' : this.e.game == 'zzz' ? '%' : this.e.game == 'sr' ? '*' : '#'
     let codes = code.data.code_list.map(val => val.code).filter(Boolean)
 
     if (codes.length === 0) {
@@ -271,7 +267,7 @@ export class exchange extends plugin {
   }
 
   get gameName() {
-    return { gs: '原神', sr: '崩坏：星穹铁道', zzz: '绝区零' }[this.gameKey] || '米游社'
+    return { gs: '原神', sr: '崩坏：星穹铁道', zzz: '绝区零', pet: '星布谷地' }[this.gameKey] || '米游社'
   }
 
   /** 保存本次获取到的兑换码，返回随机令牌，供“批量兑换全部”按钮共享使用 */
@@ -511,69 +507,6 @@ export class exchange extends plugin {
       `可使用命令"${gametype}兑换码使用/兑换码兑换+(空格)+兑换码"进行兑换`,
       '若兑换失败，请尝试刷新cookie或重新绑定cookie'
     ])
-  }
-
-  async hoyocode() {
-    let url; let gametype
-    let game = this.gameKey
-    if (game == 'gs') {
-      url = 'https://genshin.hoyoverse.com/zh-tw/gift'
-      gametype = '#'
-    } else if (game == 'sr') {
-      url = 'https://hsr.hoyoverse.com/gift'
-      gametype = '*'
-    } else if (game == 'zzz') {
-      url = 'https://zenless.hoyoverse.com/redemption'
-      gametype = '%'
-    }
-
-    let codes = await this.gethoyoCode()
-    if (codes.length == 0) return this.e.reply('未获取到兑换码')
-
-    return this.replyCodeList(codes, gametype, 'hoyo', ['当前可用兑换码如下：'], [
-      `兑换码使用网站：${url}`,
-      `可使用命令"${gametype}兑换码使用/兑换码兑换+(空格)+兑换码"进行兑换`,
-      '若兑换失败，请尝试刷新cookie或重新绑定cookie'
-    ])
-  }
-
-  async gethoyoCode() {
-    let url
-    let game = this.gameKey
-    if (game == 'gs') {
-      url = 'https://gamewith.jp/genshin/article/show/231856'
-    } else if (game == 'sr') {
-      url = 'https://gamewith.jp/houkaistarrail/article/show/396232'
-    } else if (game == 'zzz') {
-      url = 'https://gamewith.jp/zenless/452252'
-    }
-
-    let response = await fetch(url)
-    let res = await response.text()
-    // 过滤掉注释
-    res = res.replace(/<!--(.|[\r\n])*?-->/g, "")
-    // 提取激活码所在元素
-    let rawCodes = res.match(/<div class="w-clipboard-copy-ui">\w+<\/div>/g)
-    let codeList = []; let promises = []
-    if (rawCodes) {
-      rawCodes.forEach(val => {
-        let code = val.replace(/<div class="w-clipboard-copy-ui">|<\/div>/g, "")
-        codeList.push(code)
-      })
-    }
-    if (game == 'zzz') {
-      for (let i = 0; i < codeList.length; i++) {
-        if (codeList[i] == 'ZENLESSGIFT') {
-          promises.push(codeList[i])
-          break
-        }
-        promises.push(codeList[i])
-      }
-      await Promise.all(promises)
-    }
-
-    let getCode = game == 'zzz' ? promises : codeList
-    return getCode
   }
 
   /** 为同一用户、游戏、服务器和 UID 建立独立队列。 */
@@ -866,7 +799,7 @@ export class exchange extends plugin {
 
   // 兑换码使用：同一账号的新提交会追加到现有队列，全部完成后合并输出。
   async useCode() {
-    let raw = String(this.e.msg || '').replace(/^(#|\*)?(原神|星铁|绝区零)?(兑换码使用|兑换码兑换|cdk-u)/, '').trim()
+    let raw = String(this.e.msg || '').replace(/^(#|\*)?(原神|星铁|绝区零|星布)?(兑换码使用|兑换码兑换|cdk-u)/, '').trim()
     let game = this.gameKey
     let codes = []
     let pending

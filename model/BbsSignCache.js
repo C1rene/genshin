@@ -16,7 +16,7 @@ function normalize(value) {
 function normalizeLikes(value) {
     let num = Number(value)
     if (!Number.isFinite(num) || num < 0) return 0
-    return Math.min(10, Math.floor(num))
+    return Math.min(15, Math.floor(num))
 }
 
 function normalizeForum(value) {
@@ -193,7 +193,7 @@ function addForumLike(qq, mysUid, forumId, count = 1) {
 
 function isForumComplete(qq, mysUid, forumId) {
     return getForumStatus(qq, mysUid, forumId) === true &&
-        getForumLikes(qq, mysUid, forumId) >= 10
+        getForumLikes(qq, mysUid, forumId) >= 15
 }
 
 function isAllForumsComplete(qq, mysUid, forumData = []) {
