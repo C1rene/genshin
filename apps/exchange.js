@@ -363,7 +363,11 @@ export class exchange extends plugin {
       statusText = '无效兑换码'
     }
 
-    if (!message) message = statusText
+    if (!message || message === '兑换失败') {
+      message = statusText === '兑换失败'
+        ? '兑换失败，请联系bot管理员'
+        : statusText
+    }
     return { code, status, statusText, message, retcode, raw: res || null }
   }
 
