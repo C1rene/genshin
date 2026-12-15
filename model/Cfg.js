@@ -9,6 +9,7 @@ import _ from 'lodash'
 import GT_Manual from './GT-Manual/GT-Manual.js'
 import SignPermission from './SignPermission.js'
 import VerificationStats from './VerificationStats.js'
+import { emitLtuidBindingChanged } from './AccountBindingEventBridge.js'
 import { resolveServerType } from './mys/serverType.js'
 let sqlite3
 try {
@@ -88,10 +89,21 @@ class Cfg {
       if (stuid) newLtuids.add(String(stuid))
     }
 
+    const addedLtuids = [...newLtuids].filter(stuid => !oldLtuids.has(stuid))
+    const removedLtuids = [...oldLtuids].filter(stuid => !newLtuids.has(stuid))
+
+    // The remote scanner hook is emitted only for an actual QQ <-> ltuid set
+    // difference; refreshing CK/Ltoken or rewriting identical SK records emits nothing.
+    emitLtuidBindingChanged({
+      userId: qq,
+      addedLtuids,
+      removedLtuids,
+      source: 'genshin.saveSk'
+    })
+
+    // Keep the existing verification-stat bookkeeping unchanged.
     for (const stuid of newLtuids) await VerificationStats.onQQBind(qq, stuid)
-    for (const stuid of oldLtuids) {
-      if (!newLtuids.has(stuid)) await VerificationStats.onQQUnbind(qq, stuid)
-    }
+    for (const stuid of removedLtuids) await VerificationStats.onQQUnbind(qq, stuid)
     return true
   }
 
@@ -493,6 +505,14 @@ class Cfg {
     const file = `${this.dir}/${String(qq)}.yaml`
     if (!fs.existsSync(file)) return
     let sks = yaml.parse(fs.readFileSync(file, 'utf-8')) || {}
+    const oldLtuids = new Set()
+    for (const [key, item] of Object.entries(sks || {})) {
+      const nested = item?.sk && typeof item.sk === 'object' ? item.sk : {}
+      const raw = typeof item === 'string' ? item : typeof item?.sk === 'string' ? item.sk : ''
+      const rawStuid = raw.match(/(?:^|;\s*)(?:stuid|ltuid|ltuid_v2)=([^;]+)/)?.[1] || ''
+      const current = item?.stuid || nested.stuid || rawStuid || (/^\d+$/.test(key) ? key : '')
+      if (current) oldLtuids.add(String(current))
+    }
     for (const [key, item] of Object.entries(sks)) {
       const nested = item?.sk && typeof item.sk === 'object' ? item.sk : {}
       const raw = typeof item === 'string' ? item : typeof item?.sk === 'string' ? item.sk : ''
@@ -503,6 +523,22 @@ class Cfg {
     logger.mark(`[qq:${qq}][stuid:${stuid}]删除失效sk`)
     if (_.isEmpty(sks)) fs.unlinkSync(file)
     else fs.writeFileSync(file, yaml.stringify(sks), 'utf8')
+
+    const newLtuids = new Set()
+    for (const [key, item] of Object.entries(sks || {})) {
+      const nested = item?.sk && typeof item.sk === 'object' ? item.sk : {}
+      const raw = typeof item === 'string' ? item : typeof item?.sk === 'string' ? item.sk : ''
+      const rawStuid = raw.match(/(?:^|;\s*)(?:stuid|ltuid|ltuid_v2)=([^;]+)/)?.[1] || ''
+      const current = item?.stuid || nested.stuid || rawStuid || (/^\d+$/.test(key) ? key : '')
+      if (current) newLtuids.add(String(current))
+    }
+    const removedLtuids = [...oldLtuids].filter(value => !newLtuids.has(value))
+    emitLtuidBindingChanged({
+      userId: String(qq),
+      addedLtuids: [],
+      removedLtuids,
+      source: 'genshin.delsk'
+    })
     await VerificationStats.onQQUnbind(qq, stuid)
     return true
   }
