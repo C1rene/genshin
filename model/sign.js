@@ -435,6 +435,12 @@ export default class MysSign extends base {
             logger.mark(`[签到队列]跳过正在执行前置签到的QQ：${[...busyQQs].join(',')}`)
         }
 
+        // 主人命令范围最初来自群成员名单，人数不等于实际拥有可签到 CK 的 QQ 数。
+        // 以本轮真正进入签到队列的账号归属 QQ 去重统计，避免把整群成员数当作用户数。
+        const targetQQCount = new Set(this.set.game.flatMap(game =>
+            Object.values(cks[game] || {}).map(ck => String(ck?.qq ?? '')).filter(Boolean)
+        )).size
+
         let length = 0
         for (let game of this.set.game)
             length += uids[game].length
@@ -459,7 +465,7 @@ export default class MysSign extends base {
             time += (Math.floor(Math.random() * 6000)) / 1000 + 3
 
         if (Array.isArray(targetQQs))
-            tips.push(`\n按当前主人命令范围签到，共${targetQQs.length}个QQ`)
+            tips.push(`\n按当前主人命令范围签到，共${targetQQCount}个QQ`)
         else
             tips.push('\n按当前自动签到权限范围执行')
 

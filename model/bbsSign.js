@@ -484,6 +484,8 @@ export default class BBsSign extends base {
         this.failNum = 0
         this.invalidNum = 0
         this.invalidqq = []
+        // 所有未成功（包括 SK 失效）的 QQ，按 QQ 去重后统一输出。
+        this.failedqq = []
 
         let tips = [
             '【开始米币签到任务】',
@@ -510,6 +512,10 @@ export default class BBsSign extends base {
                 promises.push(
                     this.getCoinSign(item.sk, forums, starRail, verificationUser)
                         .then(resp => ({ userId: item.sk.userId, ...resp }))
+                        .catch(error => {
+                            logger.error(`[米币签到]QQ:${item.sk.userId} 执行异常：${error}`)
+                            return { userId: item.sk.userId, retcode: -1 }
+                        })
                 )
             } else {
                 let res = await this.getCoinSign(item.sk, forums, starRail, verificationUser)
@@ -531,9 +537,9 @@ export default class BBsSign extends base {
         const END = moment().unix()
         let msg = `【米币签到任务完成】\n总耗时：${Cfg.countTime(END - START)}\n成功：${this.sucNum} | 已签：${this.finshNum} | 失败：${this.failNum}`
 
-        if (this.invalidNum > 0) {
-            msg += `\nsk失效：${this.invalidNum} | 失效qq:\n`
-            let qq = this.invalidqq.slice()
+        if (this.failedqq.length > 0) {
+            msg += `\n签到失败QQ（包含SK失效）：\n`
+            let qq = this.failedqq.slice()
             let qqnum = this.set.invalid || 2
             msg += qq.map((e, i) => {
                 let line = `${i + 1}. ${e}`
@@ -542,6 +548,9 @@ export default class BBsSign extends base {
                 return line
             })
         }
+
+        if (this.invalidNum > 0)
+            msg += `\nSK失效：${this.invalidNum}`
 
         await this.send(manual, msg)
         } finally {
@@ -564,14 +573,20 @@ export default class BBsSign extends base {
 
     async result(res, userId) {
         Nosign = Math.max(0, Nosign - 1)
+        const qq = String(userId ?? '').trim()
+        const addQQ = list => {
+            if (qq && !list.includes(qq)) list.push(qq)
+        }
+
         if (res?.retcode === 0) this.sucNum++
         else if (res?.retcode === 100) this.finshNum++
         else if (res?.retcode === -100) {
             this.invalidNum++
-            if (!this.invalidqq?.includes(userId))
-                this.invalidqq.push(userId)
+            addQQ(this.invalidqq)
+            addQQ(this.failedqq)
         } else {
             this.failNum++
+            addQQ(this.failedqq)
         }
     }
 

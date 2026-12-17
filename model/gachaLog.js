@@ -4,6 +4,7 @@ import lodash from "lodash"
 import fs from "node:fs"
 import common from "../../../lib/common/common.js"
 import { inspectRecordLink } from "./recordLinkType.js"
+import NoteUser from "./mys/NoteUser.js"
 
 export default class GachaLog extends base {
   constructor(e) {
@@ -345,6 +346,59 @@ export default class GachaLog extends base {
     list = list.concat(res2.list)
 
     return { hasErr: res2.hasErr, list }
+  }
+
+  /** 获取当前游戏的抽卡记录 UID：优先使用 NoteUser 当前选中账号，其次兼容旧 Redis 绑定，再回退到最近有记录的账号。 */
+  async getUid() {
+    if (!fs.existsSync(this.path)) {
+      await this.e?.reply?.(`暂无抽卡记录\n${this.e?.isSr ? "*" : "#"}记录帮助，查看配置说明`, false, { at: true })
+      return false
+    }
+
+    const logs = fs.readdirSync(this.path)
+    if (lodash.isEmpty(logs)) {
+      await this.e?.reply?.(`暂无抽卡记录\n${this.e?.isSr ? "*" : "#"}记录帮助，查看配置说明`, false, { at: true })
+      return false
+    }
+
+    if (this.uid && logs.includes(String(this.uid))) return String(this.uid)
+
+    if (!this.uid) {
+      const game = this.e?.isSr ? 'sr' : 'gs'
+      try {
+        const user = await NoteUser.create(this.e)
+        this.uid = user?.getUid(game)
+      } catch (error) {
+        logger.debug(`[抽卡记录] 读取当前 UID 失败：${error?.message || error}`)
+      }
+    }
+
+    if (this.uid && logs.includes(String(this.uid))) return String(this.uid)
+
+    // 兼容旧版抽卡链接缓存；仅在所选账号没有本地记录时使用。
+    const cachedUid = await redis.get(this.uidKey)
+    if (cachedUid && logs.includes(String(cachedUid))) {
+      this.uid = String(cachedUid)
+      return this.uid
+    }
+
+    // 新手、联动等卡池也可能是账号唯一的本地记录。
+    const types = this.pool.map(pool => pool.type)
+    if (!this.e?.isSr) types.push(100)
+    const uidArr = []
+    for (const uid of logs) {
+      if (!/^\d+$/.test(uid)) continue
+      const times = types.map(type =>
+        fs.statSync(`${this.path}${uid}/${type}.json`, { throwIfNoEntry: false })?.mtimeMs || 0
+      )
+      const mtimeMs = Math.max(...times)
+      if (mtimeMs) uidArr.push({ uid, mtimeMs })
+    }
+
+    if (!uidArr.length) return false
+    uidArr.sort((a, b) => b.mtimeMs - a.mtimeMs)
+    this.uid = uidArr[0].uid
+    return this.uid
   }
 
   // 读取本地json
