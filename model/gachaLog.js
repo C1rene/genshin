@@ -65,7 +65,7 @@ export default class GachaLog extends base {
       if (i <= 1) await common.sleep(500)
     }
     MakeMsg.push(tmpMsg)
-    const miaoPrefix = this?.e?.isSr ? "#星铁喵喵" : "#喵喵"
+    const miaoPrefix = this?.e?.isSr ? "*" : "#"
     MakeMsg.push(`\n抽卡记录更新完成。记录展示与统计请使用 Miao-Plugin：\n【${miaoPrefix}抽卡记录】查看记录\n【${miaoPrefix}抽卡统计】查看统计\n【${this?.e?.isSr ? "*" : "#"}导出记录】导出记录数据`)
     await this.e.reply(MakeMsg)
 

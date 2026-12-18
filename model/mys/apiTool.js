@@ -492,10 +492,6 @@ export default class apiTool {
             },
             types: 'exchange'
           },
-          useCdk: {
-            url: 'https://hkrpg-api.mihoyo.com/common/apicdkey/api/webExchangeCdkey',
-            query: `cdkey=${encodeURIComponent(data.cdk || '')}&game_biz=hkrpg_cn&lang=zh-cn&region=${this.server}&uid=${this.uid}`
-          },
           bbsGetCookie: {
             url: `${host}auth/api/getCookieAccountInfoBySToken`,
             query: 'game_biz=hkrpg_cn',
@@ -537,10 +533,6 @@ export default class apiTool {
             url: `${pass_api_os}account/ma-passport/token/getBySToken?lrsag=1`,
             body: { dst_token_types: [2, 4] },
             types: 'getBySToken'
-          },
-          useCdk: {
-            url: 'https://public-operation-hkrpg.hoyolab.com/common/apicdkey/api/webExchangeCdkeyHyl',
-            query: `cdkey=${encodeURIComponent(data.cdk || '')}&game_biz=hkrpg_global&lang=zh-cn&region=${this.server}&t=${Date.now()}&uid=${this.uid}`
           },
           bbsGetCookie: {
             url: `${host}auth/api/getCookieAccountInfoBySToken`,

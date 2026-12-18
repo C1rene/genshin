@@ -54,6 +54,7 @@ const decimal = (min, max, places = 6) => (min + Math.random() * (max - min)).to
 const accountKey = (ltuid) => `${ACCOUNT_PREFIX}:${ltuid}:profile`
 const sessionKey = (sessionId) => `${ACCOUNT_PREFIX}:session:${sessionId}`
 const uniqueKey = (kind, value) => `${UNIQUE_PREFIX}:${kind}:${value}`
+const passportScanKey = (sessionId) => `${ACCOUNT_PREFIX}:passport-scan:${sessionId}`
 
 function parseJson(value) {
   if (!value) return null
@@ -437,6 +438,75 @@ export default class DeviceManager {
     const ltuid = await this.getLtuid(cookie) || (game === 'bbs' ? String(uid || '') : '')
     if (!ltuid) return null
     return await this.getForAccount(ltuid, cookie, { uid, game, biz, server })
+  }
+
+
+  /**
+   * 为 authkey-plugin 的 Passport 二维码扫码阶段申请一次性设备身份。
+   *
+   * 临时 Device ID 由 Genshin DeviceManager 生成并通过现有 unique-key
+   * 命名空间做短期全局唯一预留；设备名称、型号、Android 版本等沿用
+   * 当前 ltuid 的正式设备档案，不会覆盖或修改该账号的长期设备信息。
+   */
+  static async createPassportScanIdentity(baseProfile = {}, ttlSeconds = 15 * 60) {
+    const ttl = Math.max(60, Math.min(60 * 60, Number(ttlSeconds) || 15 * 60))
+    const sessionId = `passport-${uuid()}`
+    const owner = `passport-scan:${sessionId}`
+    const key = passportScanKey(sessionId)
+
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const deviceId = hex(16)
+      const unique = uniqueKey('deviceId', deviceId)
+      const reserved = await redis.set(unique, owner, { NX: true, EX: ttl })
+      if (reserved !== 'OK' && reserved !== true && reserved !== 1) continue
+
+      const record = {
+        sessionId,
+        deviceId,
+        owner,
+        createdAt: Date.now(),
+        expiresAt: Date.now() + ttl * 1000
+      }
+      try {
+        await redis.set(key, JSON.stringify(record), { EX: ttl })
+        return {
+          ...record,
+          deviceName: String(baseProfile.deviceName || ''),
+          deviceModel: String(baseProfile.deviceModel || ''),
+          androidVersion: String(baseProfile.androidVersion || ''),
+          sdkVersion: String(baseProfile.sdkVersion || ''),
+          brand: String(baseProfile.brand || '')
+        }
+      } catch (error) {
+        if (String(await redis.get(unique) || '') === owner) await redis.del(unique)
+        throw error
+      }
+    }
+    throw new Error('Genshin DeviceManager 无法分配唯一的 Passport 临时 Device ID')
+  }
+
+  /**
+   * 释放 Passport 临时 Device ID 的唯一性预留。
+   */
+  static async releasePassportScanIdentity(identity = {}) {
+    const sessionId = typeof identity === 'string'
+      ? String(identity)
+      : String(identity?.sessionId || '')
+    if (!sessionId) return false
+
+    const key = passportScanKey(sessionId)
+    const record = parseJson(await redis.get(key))
+    if (!record?.deviceId || !record?.owner) {
+      await redis.del(key)
+      return false
+    }
+
+    const unique = uniqueKey('deviceId', record.deviceId)
+    if (String(await redis.get(unique) || '') === String(record.owner)) {
+      await redis.del(unique)
+    }
+    await redis.del(key)
+    return true
   }
 
   static async createLoginSession(sessionId = '', options = {}) {

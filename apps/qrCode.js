@@ -5,7 +5,6 @@ import User from '../model/user.js'
 import MysApi from '../model/mys/mysApi.js'
 import MysInfo from '../model/mys/mysInfo.js'
 import qrcode from '../model/qrCode.js'
-import GachaLog from '../model/gachaLog.js'
 
 let refreshingAllCk = false
 
@@ -39,7 +38,7 @@ export class qrCode extends plugin {
                     fnc: 'helpStoken'
                 },
                 {
-                    reg: "^#?(刷新|更新|获取)抽卡(链接|记录)?$",
+                    reg: "^#?获取抽卡(链接|记录)?$",
                     fnc: 'refreshGachaLog'
                 }
             ]
@@ -395,7 +394,7 @@ export class qrCode extends plugin {
     }
 
     async refreshGachaLog(e) {
-        if (e.group && e.msg.match('获取')) return e.reply('请私聊发送指令')
+        if (e.group) return e.reply('请私聊发送指令')
         let uid = await MysInfo.getUid(e, false)
         if (!uid) return e.reply('请绑定uid后再操作')
         let game = e.game || (e.isSr ? 'sr' : e.isZzz ? 'zzz' : 'gs')
@@ -419,10 +418,7 @@ export class qrCode extends plugin {
             region = mysApi.getServer()
 
             let url = `https://public-operation-hk4e-sg.hoyoverse.com/gacha_info/api/getGachaLog?authkey_ver=1&sign_type=2&auth_appid=webview_gacha&init_type=301&gacha_id=1fb9ed6285b467a840231a4e839c00171550e217&timestamp=${Math.floor(Date.now() / 1000)}&lang=zh-cn&device_type=mobile&plat_type=ios&region=${region}&authkey=${encodeURIComponent(authkey)}&game_biz=hk4e_global&gacha_type=301&page=1&size=20&end_id=0`
-            if (e.msg.match('获取')) return e.reply(`UID：${uid}抽卡链接：\n${url}`)
-            e.msg = url
-            await new GachaLog(e).logUrl()
-            return
+            return e.reply(`UID：${uid}抽卡链接：\n${url}`)
         }
 
         let ltuidMatch = String(ck).match(/ltuid=(\d+)|ltuid_v2=(\d+)/)
@@ -442,8 +438,6 @@ export class qrCode extends plugin {
         region = mysApi.getServer()
 
         let url = `https://public-operation-hk4e.mihoyo.com/gacha_info/api/getGachaLog?authkey_ver=1&sign_type=2&auth_appid=webview_gacha&init_type=301&gacha_id=fecafa7b6560db5f3182222395d88aaa6aaac1bc&timestamp=${Math.floor(Date.now() / 1000)}&lang=zh-cn&device_type=mobile&plat_type=ios&region=${region}&authkey=${encodeURIComponent(authkey)}&game_biz=hk4e_cn&gacha_type=301&page=1&size=20&end_id=0`
-        if (e.msg.match('获取')) return e.reply(`UID：${uid}抽卡链接：\n${url}`)
-        e.msg = url
-        await new GachaLog(e).logUrl()
+        return e.reply(`UID：${uid}抽卡链接：\n${url}`)
     }
 }

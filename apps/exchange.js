@@ -169,11 +169,14 @@ export class exchange extends plugin {
       priority: Cfg.getConfig('config').priority,
       rule: [
         {
-          reg: /^(#|\*)?(原神|星铁|崩铁|崩三|崩坏三|崩坏3|绝区零)?(国服|国际服)?(直播|前瞻)?兑换码$/,
+          // 星铁国际服兑换码渠道已移除；星铁国服直播码列表仍可供 authkey-plugin 批量兑换。
+          reg: /^(?![#\*]?(?:星铁|崩铁)国际服)(?!\*国际服)(#|\*)?(原神|星铁|崩铁|崩三|崩坏三|崩坏3|绝区零)?(国服|国际服)?(直播|前瞻)?兑换码$/,
           fnc: 'getCode'
         },
         {
-          reg: /^(#|\*)?(原神|星铁|绝区零|星布)?(兑换码使用|兑换码兑换|cdk-u).*/,
+          // 星铁兑换码使用统一交由 authkey-plugin；Genshin 只保留其他游戏的 # / 无前缀兑换命令。
+          // 不再识别任何 * 兑换命令，也不接管 #星铁 / #崩铁命令。
+          reg: /^(?!#(?:星铁|崩铁))(#)?(原神|绝区零|星布)?(兑换码使用|兑换码兑换|cdk-u).*/,
           fnc: 'useCode'
         }
       ]
@@ -182,7 +185,12 @@ export class exchange extends plugin {
 
   async getCode() {
     let hoyo = this.e.msg.match('国际服')
-    if (hoyo) return this.getHoyoCode()
+    if (hoyo) {
+      if (this.gameKey === 'sr') {
+        return this.e.reply('星铁国际服兑换码功能已移除；星铁国服官服请使用 authkey-plugin。')
+      }
+      return this.getHoyoCode()
+    }
     let reg = this.e.msg.match(/^(#|\*)?(原神|星铁|崩铁|崩三|崩坏三|崩坏3|绝区零)?(国服)?(直播|前瞻)?兑换码$/)
     this.uid = '75276539'
     this.gid = '2'
@@ -240,7 +248,7 @@ export class exchange extends plugin {
       logger.info('[兑换码] 未获取到兑换码')
       return true
     }
-    let gametype = this.e.game == 'pet' ? '，' : this.e.game == 'zzz' ? '%' : this.e.game == 'sr' ? '*' : '#'
+    let gametype = this.gid === '6' ? '#星铁' : this.e.game == 'pet' ? '，' : this.e.game == 'zzz' ? '%' : '#'
     let codes = code.data.code_list.map(val => val.code).filter(Boolean)
 
     if (codes.length === 0) {
@@ -250,7 +258,9 @@ export class exchange extends plugin {
 
     let canRedeem = this.gid !== '1' && ['gs', 'sr', 'zzz'].includes(this.gameKey)
     let instructions = canRedeem ? [
-      `可使用命令"${gametype}兑换码使用/兑换码兑换+(空格)+兑换码"进行兑换`,
+      this.gid === '6'
+        ? '可使用命令“#星铁兑换码使用 / #星铁兑换码兑换 / #星铁cdk-u + 空格 + 兑换码”进行兑换'
+        : `可使用命令"${gametype}兑换码使用/兑换码兑换+(空格)+兑换码"进行兑换`,
       '若兑换失败，请尝试刷新cookie或重新绑定cookie'
     ] : ['请在游戏内输入兑换码领取奖励']
 
@@ -258,7 +268,7 @@ export class exchange extends plugin {
       `${title}-直播兑换码`,
       `兑换码过期时间: \n${time}`,
       ...instructions
-    ], [], canRedeem)
+    ], [], canRedeem, this.gid === '6' ? 'sr' : this.gameKey)
     return img
   }
 
@@ -271,9 +281,9 @@ export class exchange extends plugin {
   }
 
   /** 保存本次获取到的兑换码，返回随机令牌，供“批量兑换全部”按钮共享使用 */
-  async savePendingCodes(codes, region) {
+  async savePendingCodes(codes, region, game = this.gameKey) {
     let token = crypto.randomBytes(4).toString('hex')
-    let pending = { codes, region, game: this.gameKey }
+    let pending = { codes, region, game }
     await redis.set(`genshin:cdk:pending:${token}`, JSON.stringify(pending), { EX: PENDING_CODES_TTL })
     return token
   }
@@ -290,14 +300,14 @@ export class exchange extends plugin {
   }
 
   /** 统一输出兑换码列表和批量兑换按钮 */
-  async replyCodeList(codes, gametype, region, titleLines = [], extraLines = [], withButtons = true) {
+  async replyCodeList(codes, gametype, region, titleLines = [], extraLines = [], withButtons = true, pendingGame = this.gameKey) {
     codes = [...new Set((codes || []).map(code => String(code || '').trim()).filter(Boolean))]
     if (codes.length === 0) return this.e.reply('暂无可用兑换码')
 
     let msgs = [...titleLines, ...codes, ...extraLines]
     if (!withButtons) return this.e.reply(msgs.join('\n'))
 
-    let token = await this.savePendingCodes(codes, region)
+    let token = await this.savePendingCodes(codes, region, pendingGame)
 
     let button = [[{
       text: '批量兑换全部',
@@ -481,11 +491,6 @@ export class exchange extends plugin {
       gametype = '#'
       name = '原神'
       game_id = '2'
-    } else if (game == 'sr') {
-      url = 'https://hsr.hoyoverse.com/gift'
-      gametype = '*'
-      name = '崩坏星穹铁道'
-      game_id = '6'
     } else if (game == 'zzz') {
       url = 'https://zenless.hoyoverse.com/redemption'
       gametype = '%'
@@ -803,8 +808,11 @@ export class exchange extends plugin {
 
   // 兑换码使用：同一账号的新提交会追加到现有队列，全部完成后合并输出。
   async useCode() {
-    let raw = String(this.e.msg || '').replace(/^(#|\*)?(原神|星铁|绝区零|星布)?(兑换码使用|兑换码兑换|cdk-u)/, '').trim()
     let game = this.gameKey
+    // 星铁所有区服的兑换执行均不再由 Genshin 处理，避免落入旧 useCdk 流程。
+    if (game === 'sr') return false
+
+    let raw = String(this.e.msg || '').replace(/^(#)?(原神|绝区零|星布)?(兑换码使用|兑换码兑换|cdk-u)/, '').trim()
     let codes = []
     let pending
     let submittedKey
