@@ -19,6 +19,8 @@ try {
 }
 
 const _path = process.cwd().replace(/\\/g, '/')
+const configCache = new Map()
+
 class Cfg {
   constructor() {
     this.file = `${_path}/plugins/genshin/config`
@@ -31,10 +33,17 @@ class Cfg {
 
   /** 用户配置 */
   getConfig(app, y = true) {
-    if (y)
-      return yaml.parse(fs.readFileSync(`${this.file}/${app}.yaml`, 'utf8'))
-    else
-      return fs.readFileSync(`${this.file}/${app}.yaml`, 'utf8')
+    const file = this.file + '/' + app + '.yaml'
+    if (!y) return fs.readFileSync(file, 'utf8')
+    const stat = fs.statSync(file, { bigint: true })
+    const version = [stat.ino, stat.mtimeNs, stat.ctimeNs, stat.size].join('/')
+    let entry = configCache.get(file)
+    if (!entry || entry.version !== version) {
+      entry = { version, value: yaml.parse(fs.readFileSync(file, 'utf8')) }
+      configCache.set(file, entry)
+    }
+    // 调用方可能直接修改结果，不能让修改泄漏到下一次读取。
+    return _.cloneDeep(entry.value)
   }
 
   getdef(app, y = true) {
@@ -46,7 +55,9 @@ class Cfg {
 
   setConfig(app, data, y = true) {
     if (y) data = yaml.stringify(data)
-    return fs.writeFileSync(`${this.file}/${app}.yaml`, data, 'utf8')
+    const file = this.file + '/' + app + '.yaml'
+    configCache.delete(file)
+    return fs.writeFileSync(file, data, 'utf8')
   }
 
   setCk(ck, device_id) {

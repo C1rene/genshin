@@ -82,11 +82,16 @@ export default class ExportLog extends base {
     if (!uid) return false
     log.uid = uid
     const list = []
-    for (const type of Object.keys(games[game].pools)) {
-      log.type = type
-      for (const row of log.readJson().list) {
-        list.push({ ...row, gacha_type: row.gacha_type || type })
+    try {
+      for (const type of Object.keys(games[game].pools)) {
+        log.type = type
+        for (const row of log.readJson().list) {
+          list.push({ ...row, gacha_type: row.gacha_type || type })
+        }
       }
+    } catch {
+      await this.e.reply('本地抽卡记录读取失败，请检查当前角色的记录文件')
+      return false
     }
     const names = { 'miao-yunzai': 'Miao-Yunzai', yunzai: 'Yunzai-Bot', 'trss-yunzai': 'TRSS-Yunzai' }
     const info = {

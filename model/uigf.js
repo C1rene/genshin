@@ -34,8 +34,14 @@ export function mergePool(local, incoming) {
   const rows = local.map(row => row.gacha_type ? row : { ...row, gacha_type: type })
   const merged = new Map(localRows(rows).map(row => [String(row.id), row]))
   const before = merged.size
-  for (const row of incoming) merged.set(String(row.id), { ...merged.get(String(row.id)), ...row })
-  return { list: [...merged.values()].sort((a, b) => compareId(b, a)), added: merged.size - before }
+  let corrected = 0
+  for (const row of incoming) {
+    const id = String(row.id)
+    const previous = merged.get(id)
+    if (previous && Object.keys(row).some(key => String(previous[key]) !== String(row[key]))) corrected++
+    merged.set(id, { ...previous, ...row })
+  }
+  return { list: [...merged.values()].sort((a, b) => compareId(b, a)), added: merged.size - before, corrected }
 }
 
 function gameOf(type) {

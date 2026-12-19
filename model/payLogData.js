@@ -1,4 +1,3 @@
-import puppeteer from '../../../lib/puppeteer/puppeteer.js'
 import fetch from 'node-fetch'
 import moment from 'moment'
 import fs from 'fs'
@@ -388,16 +387,15 @@ export class HtmlData extends base {
   }
 }
 
-export async function renderImg (data) {
+export async function renderImgData (data) {
   const htmlData = new HtmlData(data)
-  const imgDatas = {
+  return {
     ...htmlData.screenData,
+    headImg: '/meta-gs/character/哥伦比娅/imgs/banner.webp',
     topData: htmlData.getTopData(),
     barData: JSON.stringify(htmlData.getBarData()),
     pieData: JSON.stringify(htmlData.getPieData()),
     saveId: htmlData.uid,
     uid: htmlData.uid
   }
-
-  return await puppeteer.screenshot('payLog', imgDatas)
 }

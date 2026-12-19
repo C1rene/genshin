@@ -1,4 +1,5 @@
 import base from './base.js'
+import { replaceRecord } from './recordStore.js'
 import GsCfg from './gsCfg.js'
 import MysInfo from './mys/mysInfo.js'
 import MysApi from './mys/mysApi.js'
@@ -36,54 +37,29 @@ export default class Ledger extends base {
     let res = await MysInfo.get(this.e, 'ys_ledger', { month: this.month })
     if (!res || res.retcode !== 0) return false
 
-    this.e.nowData = res.data
-    let data = this.dealData(res.data)
-
-    this.saveLedger(this.e.uid)
-
+    // 展示层会将原始数值格式化为带单位的字符串，缓存只接收原始数据。
+    const data = this.dealData(lodash.cloneDeep(res.data))
+    const fresh = { key: this.monthKey, data: res.data }
+    this.saveLedger(this.e.uid, '', false, fresh).catch(error => {
+      logger.error('[札记查询] 后台保存失败 ' + (error.code || error.name))
+    })
     return data
   }
 
   getMonth() {
-    let month = this.e.msg.replace(/#|原石|月|札记|星铁|星琼/g, '')
-    let NowMonth = Number(moment().month()) + 1
-    let monthData = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二']
-    if (month) {
-      if (isNaN(month)) {
-        for (let i in monthData) {
-          if (month == monthData[i]) {
-            month = Number(i) + 1
-            break
-          }
-        }
-        if (isNaN(month)) {
-          month = NowMonth
-        }
-      }
-    } else {
-      month = NowMonth
-    }
-    if (month < 1 || month > 12) {
-      month = NowMonth
-    }
-
-    // 获取前三个月
-    let monthArr = [11, 12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].splice(NowMonth - 1, 3)
-    if (!monthArr.includes(Number(month))) {
+    const raw = this.e.msg.replace(/#|原石|月|札记|星铁|星琼/g, '').trim().replace('两', '二')
+    const names = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二']
+    const now = moment().startOf('month')
+    const number = raw ? (Number(raw) || names.indexOf(raw) + 1) : now.month() + 1
+    const target = [0, 1, 2].map(n => now.clone().subtract(n, 'month')).find(m => m.month() + 1 === number)
+    if (!target) {
       this.e.reply('札记仅支持查询最近三个月的数据')
       return false
     }
-    if ((NowMonth >= 3 && month > NowMonth) || (NowMonth < 3 && month > NowMonth && month <= 9 + month)) {
-      month = NowMonth
-    }
-    if (this.e.isSr) {
-      this.NowMonth = moment().year().toString() + (NowMonth < 10 ? '0' : '') + NowMonth.toString()
-      this.month = moment().year().toString() + (month < 10 ? '0' : '') + month.toString()
-      this.srmonth = month
-    } else {
-      this.NowMonth = NowMonth
-      this.month = month
-    }
+    this.monthKey = target.format('YYYYMM')
+    this.NowMonth = this.e.isSr ? now.format('YYYYMM') : now.month() + 1
+    this.month = this.e.isSr ? this.monthKey : number
+    this.srmonth = number
   }
 
   dealData(ledgerInfo) {
@@ -160,7 +136,7 @@ export default class Ledger extends base {
   }
 
   // 保存上两个原石数据
-  async saveLedger(uid, ck = '', isTask = false) {
+  async saveLedger(uid, ck = '', isTask = false, fresh = null) {
     if (ck) {
       uid = ck.uid
     } else {
@@ -173,52 +149,39 @@ export default class Ledger extends base {
     }
 
     let dataPath = `./data/${this.e?.isSr ? 'SR_NoteData' : 'NoteData'}/${uid}.json`
-    let NoteData = {}
-    if (fs.existsSync(dataPath)) {
-      NoteData = JSON.parse(fs.readFileSync(dataPath, 'utf8'))
-    }
-    // 当前年
-    let NowYear = Number(moment().year())
-    let NowMonth = Number(moment().month()) + 1
-
-    // 获取前三个月
-    let monthArr = [11, 12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].splice(NowMonth - 1, 3)
-
-    for (let month of monthArr) {
-      let year = NowYear
-      // 上一年
-      if (NowMonth <= 2 && month >= 11) {
-        year--
-      }
-
-      if (!NoteData[year]) NoteData[year] = {}
-
-      if (NoteData[year][month] && NowMonth != month && NoteData[year][month].isUpdate) continue
-
-      let ledgerInfo
-      if (NowMonth == month && this.e.nowData && this.e.nowData?.data?.data_month == NowMonth) {
-        ledgerInfo = this.e.nowData
+    const read = () => fs.existsSync(dataPath) ? JSON.parse(fs.readFileSync(dataPath, 'utf8')) : {}
+    const previous = read()
+    const updates = []
+    const now = moment().startOf('month')
+    let requested = false
+    for (const offset of [2, 1, 0]) {
+      const date = now.clone().subtract(offset, 'month')
+      const year = date.year()
+      const month = date.month() + 1
+      const key = date.format('YYYYMM')
+      let info
+      if (fresh?.key === key) {
+        info = fresh.data
       } else {
-        let months = month
-        if (this.e.isSr) months = String(year) + (month < 10 ? '0' : '') + String(month)
-
-        ledgerInfo = await this.ysLedger(ck, months, isTask)
-        if (!ledgerInfo) continue
+        if (offset && previous[year]?.[month]?.isUpdate) continue
+        if (requested) await common.sleep(100)
+        requested = true
+        info = await this.ysLedger(ck, this.e.isSr ? key : month, isTask)
       }
-
-      if (NowMonth != month) {
-        ledgerInfo.isUpdate = true
-      }
-
-      NoteData[year][month] = ledgerInfo
-
-      common.sleep(100)
+      if (!info) continue
+      const returned = String(info.data_month ?? '')
+      if (returned && (returned.length === 6 ? returned !== key : Number(returned) !== month)) continue
+      updates.push({ year, month, info: offset ? { ...info, isUpdate: true } : info })
     }
-
-    logger.mark(`[札记查询][自动保存] uid:${uid} 数据已保存`)
-
-    fs.writeFileSync(dataPath, JSON.stringify(NoteData, '', '\t'))
-    return NoteData
+    if (!updates.length) return previous
+    const latest = read()
+    for (const { year, month, info } of updates) {
+      latest[year] ||= {}
+      latest[year][month] = info
+    }
+    replaceRecord(dataPath, JSON.stringify(latest, null, '\t'))
+    logger.mark('[札记查询][自动保存] 数据已保存')
+    return latest
   }
 
   async ysLedger(ck, month, isTask) {

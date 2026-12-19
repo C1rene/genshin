@@ -1,9 +1,7 @@
 import plugin from '../../../lib/plugins/plugin.js'
-import { SrPayData, renderImg } from '../model/srPayLogData.js'
-import fs from 'fs'
+import { SrPayData, renderImgData } from '../model/srPayLogData.js'
 import path from 'path'
-import yaml from 'yaml'
-import NoteUser from '../model/mys/NoteUser.js'
+import { showPayLog, savePayLog } from '../model/payLogStore.js'
 import { inspectRecordLink } from '../model/recordLinkType.js'
 
 export class srPayLog extends plugin {
@@ -18,7 +16,7 @@ export class srPayLog extends plugin {
       priority: 299,
       rule: [
         {
-          reg: '^#?(星铁|星穹铁道)?(充值|消费|古老梦华)(记录|统计)$',
+          reg: '^#?(?:(?:星铁|星穹铁道)(?:充值|消费)(?:记录|统计)|(?:星铁|星穹铁道)?古老梦华(?:记录|统计)?)$',
           fnc: 'payLog'
         },
         {
@@ -26,39 +24,26 @@ export class srPayLog extends plugin {
           fnc: 'getAuthKey'
         },
         {
-          reg: '^#?(星铁|星穹铁道)?(充值|消费|古老梦华)(记录|统计)帮助$',
+          reg: '^#?(?:(?:星铁|星穹铁道)(?:充值|消费)(?:记录|统计)|(?:星铁|星穹铁道)?古老梦华(?:记录|统计)?)帮助$',
           fnc: 'payLogHelp'
         }
       ]
     })
   }
 
+  async sendPayLog (data) {
+    let image
+    try {
+      const img = await renderImgData(data)
+      image = await this.renderImg('genshin', 'html/srPayLog/srPayLog', img, { retType: 'base64' })
+    } catch (error) {
+      logger.error('[星铁充值记录] 图片渲染失败', error)
+    }
+    this.reply(image || '星铁充值记录图片生成失败，请稍后发送【*充值记录】重试')
+  }
+
   async payLog (e) {
-    if (!fs.readdirSync(this.dirPath, 'utf-8').includes(e.user_id + '.yaml')) {
-      this.reply('请先发送【*刷新充值记录】获取数据')
-      return true
-    }
-
-    const mainUid = await this.isMain(e.user_id)
-
-    let data = fs.readFileSync(this.dirPath + `/${e.user_id}.yaml`, 'utf-8')
-    data = yaml.parse(data)
-
-    if (!mainUid) {
-      let key = Object.keys(data)
-      let img = await renderImg(data[key[0]])
-      this.reply(img)
-      return true
-    }
-
-    if (data[mainUid]) {
-      let img = await renderImg(data[mainUid])
-      this.reply(img)
-      return true
-    } else {
-      this.reply('当前绑定的星铁uid未获取数据，请私聊获取')
-      return false
-    }
+    return showPayLog(this, e, 'sr')
   }
 
   async getAuthKey () {
@@ -79,7 +64,7 @@ export class srPayLog extends plugin {
     }
 
     if (!link.authkey) {
-      this.reply('链接无效,请重新发送')
+      this.reply('链接无效，请重新发送')
       return false
     }
 
@@ -88,7 +73,8 @@ export class srPayLog extends plugin {
     // 手动粘贴链接时，优先沿用链接自身 region，避免依赖外部事件是否预先填充。
     const region = this.e.region || link.region || ''
 
-    this.reply('正在获取星铁消费数据,可能需要30s~~')
+    // xiaoyao 的 srPaylog 转发第二条回复，进度提示后只发送图片或错误信息。
+    this.reply('正在获取星铁消费数据，可能需要30s~~')
 
     let data = new SrPayData(this.authKey, this.e.uid, region)
     let imgData = await data.filtrateData()
@@ -98,36 +84,17 @@ export class srPayLog extends plugin {
       return true
     }
 
-    let img = await renderImg(imgData)
-    this.reply(img)
-
-    await this.writeData(imgData)
+    const failure = savePayLog(this, imgData)
+    if (failure) {
+      await this.reply(failure)
+      return true
+    }
+    await this.sendPayLog(imgData)
     await redis.setEx(`Yz:starrail:mys:qq-uid:${this.e.user_id}`, 3600 * 24 * 30, imgData.uid)
     return true
   }
 
-  /** 判断主 UID；供已有星铁充值统计查询使用。 */
-  async isMain (id, game = 'sr') {
-    const user = await NoteUser.create(id)
-    return user.getCkUid(game)
-  }
-
   payLogHelp (e) {
     e.reply("先发「#扫码登录」，使用米游社或扫码器扫描二维码登录后，再发「#刷新充值记录」或「*刷新充值记录」获取原神/星铁充值记录。")
-  }
-
-  async writeData (imgData) {
-    let userPath = this.dirPath + '/' + this.e.user_id + '.yaml'
-
-    if (fs.readdirSync(this.dirPath).includes(`${this.e.user_id}.yaml`)) {
-      let data = fs.readFileSync(userPath, 'utf-8')
-      data = yaml.parse(data)
-      data[imgData.uid] = imgData
-      fs.writeFileSync(userPath, yaml.stringify(data), 'utf-8')
-    } else {
-      let data = {}
-      data[imgData.uid] = imgData
-      fs.writeFileSync(userPath, yaml.stringify(data), 'utf-8')
-    }
   }
 }

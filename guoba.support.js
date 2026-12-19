@@ -567,12 +567,21 @@ export function supportGuoba() {
       },
       // 设置配置的方法（前端点确定后调用的方法）
       setConfigData(data, { Result }) {
-        for (const key in data) {
-          let split = key.split('.')
-          let config = Cfg.getConfig(split[0])
-          if (_.isEqual(config[split[1]], data[key])) continue
-          config[split[1]] = data[key]
-          Cfg.setConfig(split[0], config)
+        const files = new Map()
+        const dirty = new Set()
+        try {
+          for (const [key, value] of Object.entries(data)) {
+            const [file, field] = key.split('.')
+            if (!field || !['config', 'api', 'white', 'banuid'].includes(file)) continue
+            if (!files.has(file)) files.set(file, Cfg.getConfig(file))
+            const config = files.get(file)
+            if (_.isEqual(config[field], value)) continue
+            config[field] = value
+            dirty.add(file)
+          }
+          for (const file of dirty) Cfg.setConfig(file, files.get(file))
+        } catch {
+          return Result.error('保存失败，请检查配置文件格式和读写权限')
         }
         return Result.ok({}, '保存成功~')
       },

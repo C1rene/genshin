@@ -5,16 +5,26 @@ import cfg from '../../../lib/config/config.js'
 import { Common, Version } from '#miao'
 import { Character } from '#miao.models'
 
+const settings = { set: 'config', note: 'defnote', white: 'white', lable: 'lable', equip: 'equip' }
+
+// 首次读取后保持实例自己的副本。子类直接赋值时无需加载默认配置。
+function lazySetting(target, key, file) {
+  const store = value => {
+    Object.defineProperty(target, key, { value, writable: true, enumerable: true, configurable: true })
+    return value
+  }
+  Object.defineProperty(target, key, {
+    enumerable: true, configurable: true,
+    get: () => store(Cfg.getConfig(file)), set: store
+  })
+}
+
 export default class base {
   constructor(e = {}) {
     this.e = e
     this.userId = e?.user_id
     this.model = 'genshin'
-    this.set = Cfg.getConfig('config')
-    this.note = Cfg.getConfig('defnote')
-    this.white = Cfg.getConfig('white')
-    this.lable = Cfg.getConfig('lable')
-    this.equip = Cfg.getConfig('equip')
+    for (const [key, file] of Object.entries(settings)) lazySetting(this, key, file)
     this._path = process.cwd().replace(/\\/g, '/')
   }
 

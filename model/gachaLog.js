@@ -1,6 +1,7 @@
 import base from "./base.js"
 import fetch from "node-fetch"
-import lodash from "lodash"
+import { mergePool } from "./uigf.js"
+import { replaceRecord, selectedUid, selectRecord } from "./recordStore.js"
 import fs from "node:fs"
 import common from "../../../lib/common/common.js"
 import { inspectRecordLink } from "./recordLinkType.js"
@@ -51,28 +52,46 @@ export default class GachaLog extends base {
     // 是否全量更新抽卡记录
     this.fetchFullLog = await this.isFetchFullLog()
 
-    /** 制作合并消息 */
-    let MakeMsg = []
-    let tmpMsg = ""
-    /** 按卡池更新记录 */
-    for (let i in this.pool) {
-      this.type = this.pool[i].type
-      this.typeName = this.pool[i].typeName
-      let res = await this.updateLog()
-      if (res) {
-        tmpMsg += `[${this.typeName}]记录获取成功，更新${res.num}条\n`
+    const lines = []
+    let failed = 0
+    let completed = 0
+    for (const [i, pool] of this.pool.entries()) {
+      this.type = pool.type
+      this.typeName = pool.typeName
+      const tag = '[' + this.typeName + '] '
+      try {
+        const result = await this.updateLog()
+        if (result.error) {
+          failed++
+          lines.push(tag + result.error)
+        } else if (result.empty) {
+          lines.push(tag + '暂无抽卡记录')
+        } else {
+          completed++
+          const changes = []
+          if (result.num) changes.push('新增 ' + result.num + ' 条')
+          if (result.corrected) changes.push('校正 ' + result.corrected + ' 条')
+          lines.push(tag + (changes.join('，') || '暂无新记录'))
+        }
+      } catch (error) {
+        failed++
+        logger.error('[抽卡记录] ' + tag + '处理失败 ' + (error.code || error.name))
+        lines.push(tag + '处理失败，请检查本地记录或稍后重试')
       }
       if (i <= 1) await common.sleep(500)
     }
-    MakeMsg.push(tmpMsg)
-    const miaoPrefix = this?.e?.isSr ? "*" : "#"
-    MakeMsg.push(`\n抽卡记录更新完成。记录展示与统计请使用 Miao-Plugin：\n【${miaoPrefix}抽卡记录】查看记录\n【${miaoPrefix}抽卡统计】查看统计\n【${this?.e?.isSr ? "*" : "#"}导出记录】导出记录数据`)
-    await this.e.reply(MakeMsg)
-
-    if (this.fetchFullLog) {
-      await this.setFetchFullLog(false)
+    const prefix = this.e.isSr ? '*' : '#'
+    if (failed) {
+      lines.push(completed ? '\n抽卡记录部分更新成功，请稍后重试。' : '\n抽卡记录更新失败，请稍后重试。')
+    } else {
+      lines.push(completed ? '\n抽卡记录更新完成。' : '\n各卡池均暂无抽卡记录。')
     }
-
+    if (completed) {
+      lines.push('记录展示与统计请使用 Miao-Plugin：', '【' + prefix + '抽卡记录】查看记录',
+        '【' + prefix + '抽卡统计】查看统计', '【' + prefix + '导出记录】导出记录数据')
+    }
+    await this.e.reply(lines.join('\n'))
+    if (this.fetchFullLog && completed && !failed) await this.setFetchFullLog(false)
     return true
   }
 
@@ -106,33 +125,21 @@ export default class GachaLog extends base {
   }
 
   async checkUrl(param) {
+    this.firstPage = null
+    const type = this.pool[0].type
+    const first = region => this.requestPage({ gacha_type: type, size: 20, page: 1, end_id: 0, authkey: param.authkey, region })
+    let res
     if (!param.region) {
-      let res = await this.logApi({
-        size: 6,
-        authkey: param.authkey,
-        region: this.e.isSr ? "prod_gf_cn" : "cn_gf01"
-      })
+      res = await first(this.e.isSr ? "prod_gf_cn" : "cn_gf01")
+      if (!res?.data?.region) res = await first(this.e.isSr ? "prod_official_usa" : "os_usa")
       if (!res?.data?.region) {
-        res = await this.logApi({
-          size: 6,
-          authkey: param.authkey,
-          region: this.e.isSr ? "prod_official_usa" : "os_usa"
-        })
-      }
-
-      if (res?.data?.region) {
-        param.region = res?.data?.region
-      } else {
         await this.e.reply("链接复制错误或已失效")
         return false
       }
+      param.region = res.data.region
+    } else {
+      res = await first(param.region)
     }
-
-    let res = await this.logApi({
-      size: 6,
-      authkey: param.authkey,
-      region: param.region
-    })
 
     if (res.retcode == -109) {
       await this.e.reply("2.3版本后，反馈的链接已无法查询！请用安卓方式获取链接")
@@ -160,8 +167,13 @@ export default class GachaLog extends base {
       return false
     }
 
-    if (res?.data?.list && res.data.list.length > 0) {
+    if (Array.isArray(res?.data?.list) && res.data.list.length > 0) {
+      if (!/^\d+$/.test(String(res.data.list[0]?.uid))) {
+        await this.e.reply('抽卡记录中缺少角色信息，请稍后重试')
+        return false
+      }
       this.uid = res.data.list[0].uid
+      this.firstPage = res
       await redis.setEx(this.uidKey, 3600 * 24 * 30, String(this.uid))
 
       /** 保存authkey */
@@ -172,6 +184,13 @@ export default class GachaLog extends base {
       await this.e.reply("暂无数据，请等待记录后再查询")
       return false
     }
+  }
+
+  // 同一轮校验、切换卡池及翻页均串行，保留额外的池间和分页等待。
+  async requestPage(param) {
+    if (this.requested) await common.sleep(1000)
+    this.requested = true
+    return this.logApi(param)
   }
 
   async logApi(param) {
@@ -209,13 +228,19 @@ export default class GachaLog extends base {
         ...param
       }).toString()
     }
-    let res = await fetch(logUrl + logParam).catch((err) => {
-      logger.error(`[获取抽卡记录失败] ${err}`)
-    })
-    if (!res || !res.ok) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 20000)
+    try {
+      const res = await fetch(logUrl + logParam, { signal: controller.signal })
+      if (!res?.ok) return { retcode: 400 }
+      const result = await res.json()
+      return result && typeof result === 'object' ? result : { retcode: 400 }
+    } catch (error) {
+      logger.error('[获取抽卡记录失败] ' + error.name)
       return { retcode: 400 }
+    } finally {
+      clearTimeout(timer)
     }
-    return await res.json()
   }
 
   async setFetchFullLog(flag) {
@@ -234,208 +259,97 @@ export default class GachaLog extends base {
     return !!(await redis.get(redisKey))
   }
 
-  /** 更新抽卡记录 */
   async updateLog() {
-    /** 获取authkey */
-    let authkey = await redis.get(`${this.urlKey}${this.uid}`)
-    if (!authkey) return false
+    const authkey = await redis.get(this.urlKey + this.uid)
+    if (!authkey) return { error: '获取失败，请重新刷新' }
+    const local = this.readJson()
+    const result = await this.getAllLog(local.ids, authkey, local.list.length === 0)
+    if (result.error || result.empty) return result
+    if (!result.list.length) return { num: 0 }
 
-    /** 调一次接口判断是否有效 */
-    let res = await this.logApi({ gacha_type: this.type, authkey, region: this.getServer() })
-
-    /** key过期，或者没有数据 */
-    if (res.retcode !== 0 || !res?.data?.list || res.data.list.length <= 0) {
-      logger.debug(`${this.e.logFnc} ${res.message || "error"}`)
-      return false
+    // 翻页时可能有导入操作。落盘前重新读取，合并期间不再让出事件循环。
+    const current = this.readJson()
+    const merged = mergePool(current.list, result.list)
+    if (merged.added || merged.corrected || merged.list.length !== current.list.length) {
+      this.writeJson(merged.list)
     }
+    return { num: merged.added, corrected: merged.corrected }
+  }
 
-    logger.mark(`${this.e.logFnc}[UID:${this.uid}] 开始获取：${this.typeName}记录...`)
-    let all = []
-
-    let logJson = this.readJson()
-    /** 第一次获取增加提示 */
-    if (lodash.isEmpty(logJson.list) && this.type === 301) {
-      await this.e.reply(`开始获取${this.typeName}记录，首次获取数据较多，请耐心等待...`)
-    } else if (this.fetchFullLog && this.type === 301) {
-      await this.e.reply(`开始获取${this.typeName}记录，全量更新获取数据较多，请耐心等待...`)
-    }
-
-    let logRes = await this.getAllLog(logJson.ids, authkey)
-    if (logRes.hasErr) {
-      this.e.reply(`获取${this.typeName}记录失败`)
-      return false
-    }
-
-    /** 数据合并 */
-    let num = logRes.list.length
-    if (num > 0) {
-      if (this.fetchFullLog) {
-        all = this.mergeGachaData(logRes.list, logJson.list)
-      } else {
-        all = logRes.list.concat(logJson.list)
+  async getAllLog(ids, authkey, firstRun) {
+    const list = []
+    const seen = new Set()
+    const cursors = new Set()
+    let endId = 0
+    for (let page = 1; ; page++) {
+      // 校验时取得的角色池首页和分页参数相同，只消费一次。
+      const cached = page === 1 && this.type === this.pool[0].type && this.firstPage
+      if (cached) this.firstPage = null
+      const res = cached || await this.requestPage({
+        gacha_type: this.type, page, end_id: endId, authkey, region: this.getServer()
+      })
+      const rows = res?.data?.list
+      if (res?.retcode !== 0 || !Array.isArray(rows)) return { error: '获取失败，请稍后重试' }
+      if (!rows.length) return { list, empty: page === 1 }
+      if (page === 1 && this.type === 301 && (firstRun || this.fetchFullLog)) {
+        const mode = firstRun ? '首次获取' : '全量更新'
+        await this.e.reply('开始获取' + this.typeName + '记录，' + mode + '数据较多，请耐心等待...')
       }
-
-      /** 保存json */
-      this.writeJson(all)
-    }
-
-    return { num }
-  }
-
-  // 合并抽卡记录
-  mergeGachaData(remoteList, localList) {
-    if (remoteList.length === 0) return localList
-    if (localList.length === 0) return remoteList
-    // 远程记录的最后一条数据id
-    const remoteLastId = remoteList[remoteList.length - 1].id;
-    if (!remoteLastId) {
-      // 可能是mhy数据又出错了
-      return remoteList.concat(localList);
-    }
-    const findIdx = localList.findIndex((item) => item.id === remoteLastId);
-    if (findIdx === -1) {
-      return remoteList.concat(localList);
-    }
-    // 截取本地数据并合并
-    return remoteList.concat(localList.slice(findIdx + 1));
-  }
-
-  /** 递归获取所有数据 */
-  async getAllLog(ids, authkey, page = 1, endId = 0) {
-
-    /** 延迟下防止武器记录获取失败 */
-    await common.sleep(1000)
-
-    let res = await this.logApi({
-      gacha_type: this.type,
-      page,
-      end_id: endId,
-      authkey,
-      region: this.getServer()
-    })
-
-    if (res.retcode != 0) {
-      return { hasErr: true, list: [] }
-    }
-
-    if (!res?.data?.list || res.data.list.length <= 0) {
-      logger.mark(`${this.e.logFnc}[UID:${this.uid}] 获取${this.typeName}记录完成，共${Number(page) - 1}页`)
-      return { hasErr: false, list: [] }
-    }
-
-    let list = []
-    for (let val of res.data.list) {
-      if (!this.fetchFullLog && ids.get(String(val.id))) {
-        logger.mark(`${this.e.logFnc}[UID:${this.uid}] 获取${this.typeName}记录完成，暂无新记录`)
-        return { hasErr: false, list }
-      } else {
-        list.push(val)
-        endId = val.id
-      }
-    }
-    page++
-
-    if (page % 3 == 0) {
-      await common.sleep(500)
-    } else {
-      await common.sleep(300)
-    }
-
-    let res2 = await this.getAllLog(ids, authkey, page, endId)
-
-    list = list.concat(res2.list)
-
-    return { hasErr: res2.hasErr, list }
-  }
-
-  /** 获取当前游戏的抽卡记录 UID：优先使用 NoteUser 当前选中账号，其次兼容旧 Redis 绑定，再回退到最近有记录的账号。 */
-  async getUid() {
-    if (!fs.existsSync(this.path)) {
-      await this.e?.reply?.(`暂无抽卡记录\n${this.e?.isSr ? "*" : "#"}记录帮助，查看配置说明`, false, { at: true })
-      return false
-    }
-
-    const logs = fs.readdirSync(this.path)
-    if (lodash.isEmpty(logs)) {
-      await this.e?.reply?.(`暂无抽卡记录\n${this.e?.isSr ? "*" : "#"}记录帮助，查看配置说明`, false, { at: true })
-      return false
-    }
-
-    if (this.uid && logs.includes(String(this.uid))) return String(this.uid)
-
-    if (!this.uid) {
-      const game = this.e?.isSr ? 'sr' : 'gs'
-      try {
-        const user = await NoteUser.create(this.e)
-        this.uid = user?.getUid(game)
-      } catch (error) {
-        logger.debug(`[抽卡记录] 读取当前 UID 失败：${error?.message || error}`)
-      }
-    }
-
-    if (this.uid && logs.includes(String(this.uid))) return String(this.uid)
-
-    // 兼容旧版抽卡链接缓存；仅在所选账号没有本地记录时使用。
-    const cachedUid = await redis.get(this.uidKey)
-    if (cachedUid && logs.includes(String(cachedUid))) {
-      this.uid = String(cachedUid)
-      return this.uid
-    }
-
-    // 新手、联动等卡池也可能是账号唯一的本地记录。
-    const types = this.pool.map(pool => pool.type)
-    if (!this.e?.isSr) types.push(100)
-    const uidArr = []
-    for (const uid of logs) {
-      if (!/^\d+$/.test(uid)) continue
-      const times = types.map(type =>
-        fs.statSync(`${this.path}${uid}/${type}.json`, { throwIfNoEntry: false })?.mtimeMs || 0
-      )
-      const mtimeMs = Math.max(...times)
-      if (mtimeMs) uidArr.push({ uid, mtimeMs })
-    }
-
-    if (!uidArr.length) return false
-    uidArr.sort((a, b) => b.mtimeMs - a.mtimeMs)
-    this.uid = uidArr[0].uid
-    return this.uid
-  }
-
-  // 读取本地json
-  readJson() {
-    let logJson = []
-    let ids = new Map()
-    let file = `${this.path}/${this.uid}/${this.type}.json`
-    if (fs.existsSync(file)) {
-      // 获取本地数据 进行数据合并
-      logJson = JSON.parse(fs.readFileSync(file, "utf8"))
-      for (let val of logJson) {
-        if (val.id) {
-          ids.set(String(val.id), val.id)
+      const cursor = String(rows.at(-1)?.id ?? '')
+      if (!cursor || cursor === '0' || cursors.has(cursor)) return { error: '分页游标缺失或重复，已停止获取' }
+      cursors.add(cursor)
+      for (const row of rows) {
+        const id = String(row?.id ?? '')
+        if (!/^\d+$/.test(id) || id === '0' || (typeof row.id === 'number' && !Number.isSafeInteger(row.id)) ||
+            (row.uid != null && String(row.uid) !== String(this.uid))) {
+          return { error: '记录格式或角色不一致，已停止获取' }
         }
+        if (!this.fetchFullLog && ids.has(id)) return { list }
+        if (seen.has(id)) continue
+        seen.add(id)
+        list.push({ ...row, id, gacha_type: String(row.gacha_type || this.type) })
       }
+      endId = cursor
+      await common.sleep((page + 1) % 3 === 0 ? 500 : 300)
     }
-
-    return { list: logJson, ids }
   }
 
-  creatFile() {
-    if (!fs.existsSync(this.path)) {
-      fs.mkdirSync(this.path)
+  async getUid() {
+    const game = this.e.isSr ? 'sr' : 'gs'
+    try {
+      const current = this.uid ? String(this.uid) : await selectedUid(await NoteUser.create(this.e), game)
+      const types = this.pool.map(pool => pool.type)
+      if (!this.e.isSr) types.push(100)
+      const hasData = uid => /^\d+$/.test(uid) && types.some(type =>
+        fs.statSync(this.path + uid + '/' + type + '.json', { throwIfNoEntry: false })?.isFile())
+      const candidates = current ? [current] : fs.existsSync(this.path) ? fs.readdirSync(this.path) : []
+      const result = selectRecord(current, candidates.filter(hasData), game, '抽卡')
+      if (result.uid) {
+        this.uid = result.uid
+        return this.uid
+      }
+      await this.e.reply(result.message)
+    } catch {
+      await this.e.reply('无法读取当前角色或抽卡记录，请稍后重试')
     }
-    if (!this.uid) return
-    let file = `${this.path}${this.uid}/`
-    if (!fs.existsSync(file)) {
-      fs.mkdirSync(file)
+    return false
+  }
+
+  readJson() {
+    const file = this.path + this.uid + '/' + this.type + '.json'
+    const list = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : []
+    if (!Array.isArray(list)) throw new Error('本地抽卡记录格式异常')
+    const ids = new Set()
+    for (const row of list) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error('本地记录格式异常')
+      if (row.id) ids.add(String(row.id))
     }
+    return { list, ids }
   }
 
   writeJson(data) {
-    this.creatFile()
-
-    let file = `${this.path}${this.uid}/`
-
-    fs.writeFileSync(`${file}${this.type}.json`, JSON.stringify(data, "", "\t"))
+    if (!Array.isArray(data)) throw new Error('抽卡记录格式异常')
+    replaceRecord(this.path + this.uid + '/' + this.type + '.json', JSON.stringify(data, null, '\t'), true)
   }
 
   getServer() {
