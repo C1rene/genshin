@@ -1,16 +1,15 @@
 import common from '../../../lib/common/common.js'
 import getDeviceFp from './getDeviceFp.js'
 import MysApi from './mys/mysApi.js'
-import MysInfo from './mys/mysInfo.js'
-import fetch from 'node-fetch'
 import Cfg from './Cfg.js'
 import VerificationStats from './VerificationStats.js'
 
 export default class Handler {
-  constructor() {
-    this.apiCfg = Cfg.getConfig('api')
+  get apiCfg() {
+    return Cfg.getConfig('api')
   }
   async getvali (e, mysApi, type, data = {}) {
+    if (!this.apiCfg.handleQueryVerification) return { data: null, message: '需要验证', retcode: 1034 }
     let res
     try {
       res = await mysApi.getData(type, data)
@@ -45,6 +44,7 @@ export default class Handler {
   }
 
   async geetest (e, data, retcode = 1034) {
+    if (!this.apiCfg.handleQueryVerification) return { data: null, message: '需要验证', retcode }
     let res
     let { uid, cookie, game } = data
     if (e?.game) game = e?.game
@@ -66,7 +66,7 @@ export default class Handler {
       let test_nine = res
       let retry = 0
       if (this.apiCfg.type == 0) {
-        if ([2, 1].includes(this.apiCfg.GtestType)) res = await vali.getData('test_nine', res?.data)
+        res = await vali.getData('test_nine', res?.data)
         if (res?.data?.validate) res = {
           data: {
             challenge: test_nine?.data?.challenge,
@@ -74,7 +74,7 @@ export default class Handler {
           }
         }
       } else if (this.apiCfg.type == 1) {
-        if ([2, 1].includes(this.apiCfg.GtestType)) res = await vali.getData('recognize', res?.data)
+        res = await vali.getData('recognize', res?.data)
         if (res?.resultid) {
           let results = res
           await common.sleep(5000)
@@ -86,7 +86,7 @@ export default class Handler {
           }
         }
       } else if (this.apiCfg.type == 2) {
-        if ([2, 1].includes(this.apiCfg.GtestType)) res = await vali.getData('in', res?.data)
+        res = await vali.getData('in', res?.data)
         if (res?.request) {
           let request = res
           await common.sleep(5000)
@@ -105,21 +105,7 @@ export default class Handler {
           app_key
         })
       } else {
-        if ([2, 0].includes(this.apiCfg.GtestType)) {
-          if (this.apiCfg.GtestType == 2) res = await vali.getData(retcode === 10035 ? 'createGeetest' : 'createVerification', { headers, app_key })
-          res = await this.Manual_geetest(e, res?.data)
-          if (res?.data?.validate || res?.data?.geetest_validate) {
-            res = await vali.getData(retcode === 10035 ? 'verifyGeetest' : 'verifyVerification', {
-              ...res.data,
-              headers,
-              app_key
-            })
-          } else {
-            return { data: null, message: '验证码失败', retcode: retcode }
-          }
-        } else {
-          return { data: null, message: '验证码失败', retcode: retcode }
-        }
+        return { data: null, message: '验证码失败', retcode }
       }
 
       if (res?.data?.challenge) {
@@ -130,37 +116,5 @@ export default class Handler {
       logger.error(error)
     }
     return { data: null, message: '验证码失败', retcode: retcode }
-  }
-
-  /**
-   * @param {{gt, challenge}} data
-   */
-  async Manual_geetest (e, data) {
-    if (!data.gt || !data.challenge || !e?.reply) return false
-    if (!this.apiCfg.verifyAddr || (!this.apiCfg.startApi && !(this.apiCfg.Host || this.apiCfg.Port || this.apiCfg.Address))) {
-      return { data: null, message: '未正确填写配置文件[api.yaml]', retcode: null }
-    }
-
-    let res = await fetch(`${this.apiCfg.verifyAddr}`, {
-      method: 'post',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(data)
-    })
-    if (!res.ok) {
-      logger.error(`[genshin][GT-Manual] ${res.status} ${res.statusText}`)
-      return false
-    }
-    res = await res.json()
-    if (!res.data) return false
-
-    await e.reply(`请复制地址并用手机浏览器打开完成验证\nPC浏览器请切换为手机或平板设备访问\n${res.data.link}`, true)
-
-    for (let i = 0; i < 80; i++) {
-      let validate = await (await fetch(res.data.result)).json()
-      if (validate?.data) return validate
-
-      await new Promise((resolve) => setTimeout(resolve, 1500))
-    }
-    return false
   }
 }

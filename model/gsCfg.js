@@ -1,3 +1,4 @@
+import { isDomesticContext } from './mys/serverType.js'
 import YAML from 'yaml'
 import chokidar from 'chokidar'
 import fs from 'node:fs'
@@ -10,7 +11,6 @@ import { Character, Weapon } from '#miao.models'
 /** 配置文件 */
 class GsCfg {
   constructor() {
-    this.isSr = false
     /** 默认设置 */
     this.defSetPath = './plugins/genshin/defSet/'
     this.defSet = {}
@@ -22,7 +22,7 @@ class GsCfg {
     /** 监听文件 */
     this.watcher = { config: {}, defSet: {} }
 
-    this.ignore = ['mys.pubCk', 'gacha.set', 'bot.help', 'role.name']
+    this.ignore = ['gacha.set']
   }
 
   get element() {
@@ -89,10 +89,8 @@ class GsCfg {
     const watcher = chokidar.watch(file)
     watcher.on('change', path => {
       delete this[type][key]
+      if (type === 'defSet' && key === 'role.name') delete this.roleAliases
       logger.mark(`[修改配置文件][${type}][${app}][${name}]`)
-      if (this[`change_${app}${name}`]) {
-        this[`change_${app}${name}`]()
-      }
     })
 
     this.watcher[type][key] = watcher
@@ -136,6 +134,7 @@ class GsCfg {
     }
     let mys = user.getMysUser(e)
     let uid = await MysInfo.getUid(e, false)
+    if (!mys || !uid) return false
     let ck = mys.ck
     let game = e.game
     let res, game_biz, region
@@ -153,7 +152,6 @@ class GsCfg {
         }
       } else {
         res = await mysApi.getData('bh3_cn')
-        if (!res || res?.retcode !== 0) res = await mysApi.getData('bh3_global')
         if (!res || res?.retcode !== 0) {
           await e.reply('用户数据获取失败')
           return false
@@ -174,6 +172,7 @@ class GsCfg {
       }
       await redis.set(`genshin:usergame:${uid}:${game}_role`, JSON.stringify(usergame))
     }
+    if (!isDomesticContext(region, game_biz)) return false
     return { uid, ck, game_biz, region }
   }
 
@@ -202,12 +201,6 @@ class GsCfg {
     return obj.abbr || obj.name || ''
   }
 
-  /** 公共配置ck文件修改hook */
-  async change_myspubCk() {
-    await MysInfo.initCache()
-    await MysInfo.initPubCk()
-  }
-
   getGachaSet(groupId = '') {
     let config = this.getYaml('gacha', 'set', 'config')
     let def = config.default
@@ -221,6 +214,25 @@ class GsCfg {
     let ret = /(18|[1-9])[0-9]{8}/g.exec(msg)
     if (!ret) return false
     return ret[0]
+  }
+
+  // 喵喵的原神角色别名回调。此处只能查本地别名，调用 Character.get 会再次进入本回调。
+  _getRole(alias) {
+    if (!this.roleAliases) {
+      const roles = this.getdefSet('role', 'name')
+      if (!roles) return false
+
+      const aliases = new Map()
+      for (const [roleId, names] of Object.entries(roles)) {
+        if (!Array.isArray(names) || !names[0]) continue
+        const role = { roleId, name: names[0] }
+        for (const name of names) {
+          aliases.set(String(name).trim().toLowerCase(), role)
+        }
+      }
+      this.roleAliases = aliases
+    }
+    return this.roleAliases.get(String(alias).trim().toLowerCase()) || false
   }
 
   /**
@@ -237,8 +249,6 @@ class GsCfg {
     if (filterMsg) {
       alias = alias.replace(new RegExp(filterMsg, 'g'), '').trim()
     }
-
-    this.isSr = isSr
 
     let char = Character.get(alias, isSr ? 'sr' : 'gs')
     if (!char) {
@@ -268,108 +278,6 @@ class GsCfg {
       fs.copyFileSync(`./plugins/genshin/defSet/${app}/${name}.yaml`, set)
     }
   }
-
-  // 仅供内部调用
-  _getAbbr() {
-    if (this[this.isSr ? 'sr_nameID' : 'nameID']) return
-
-    this.nameID = new Map()
-    this.sr_nameID = new Map()
-    let nameArr = this.getdefSet('role', 'name')
-    let sr_nameArr = this.getdefSet('role', 'sr_name')
-
-    let nameID = {}
-
-    for (let i in nameArr) {
-      nameID[nameArr[i][0]] = i
-      for (let abbr of nameArr[i]) {
-        this.nameID.set(String(abbr), i)
-      }
-    }
-
-    for (let i in sr_nameArr) {
-      nameID[sr_nameArr[i][0]] = i
-      for (let abbr of sr_nameArr[i]) {
-        this.sr_nameID.set(String(abbr), i)
-      }
-    }
-
-  }
-
-
-  // 仅供内部调用
-  _roleNameToID(keyword, isSr) {
-    if (isSr) this.isSr = isSr
-    if (!isNaN(keyword)) keyword = Number(keyword)
-    this._getAbbr()
-    let roelId = this[this.isSr ? 'sr_nameID' : 'nameID'].get(String(keyword))
-    return roelId || false
-  }
-
-  // 仅供内部调用
-  _getRole(msg, filterMsg = '', isSr = false) {
-    let alias = msg.replace(/#|老婆|老公|(18|[1-9])[0-9]{8}/g, '').trim()
-    if (filterMsg) {
-      alias = alias.replace(new RegExp(filterMsg, 'g'), '').trim()
-    }
-
-    /** 判断是否命中别名 */
-    let roleId = this._roleNameToID(alias)
-    if (!roleId) return false
-    /** 获取uid */
-    let uid = this.getMsgUid(msg) || ''
-
-    return {
-      roleId,
-      uid,
-      alias,
-      name: this.roleIdToName(roleId)
-    }
-  }
-
-  getWeaponDataByWeaponHash(hash) {
-    console.log('gsCfg.getWeaponDataByWeaponHash() 已废弃')
-    return {}
-  }
-
-  getAllAbbr() {
-    console.log('gsCfg.getAllAbbr() 已废弃')
-    return {}
-  }
-
-  getBingCkSingle(userId) {
-    console.log('gsCfg.getBingCkSingle() 已废弃')
-    return {}
-  }
-
-  saveBingCk(userId, data) {
-    console.log('gsCfg.saveBingCk() 已废弃')
-  }
-
-  getElementByRoleName(roleName) {
-    console.log('gsCfg.getElementByRoleName() 已废弃')
-    return ''
-  }
-
-  getSkillDataByskillId(skillId, roleName) {
-    console.log('gsCfg.getSkillDataByskillId() 已废弃')
-    return {}
-  }
-
-  fightPropIdToName(propId) {
-    console.log('gsCfg.fightPropIdToName() 已废弃')
-    return ''
-  }
-
-  getRoleTalentByTalentId(talentId) {
-    console.log('gsCfg.getRoleTalentByTalentId 已废弃')
-    return {}
-  }
-
-  getAbbr() {
-    console.log('gsCfg.getAbbr() 已经废弃')
-  }
-
 }
 
 export default new GsCfg()

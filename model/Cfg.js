@@ -1,16 +1,14 @@
 import NoteUser from './mys/NoteUser.js'
 import MysUser from './mys/MysUser.js'
 import common from '../../../lib/common/common.js'
-import { promisify } from 'node:util'
 import MysApi from './mys/mysApi.js'
 import fs from 'node:fs'
 import yaml from 'yaml'
 import _ from 'lodash'
-import GT_Manual from './GT-Manual/GT-Manual.js'
 import SignPermission from './SignPermission.js'
 import VerificationStats from './VerificationStats.js'
 import { emitLtuidBindingChanged } from './AccountBindingEventBridge.js'
-import { resolveServerType } from './mys/serverType.js'
+import { skAccountId, isDomesticUid, isDomesticContext } from './mys/serverType.js'
 let sqlite3
 try {
   sqlite3 = (await import('sqlite3')).default
@@ -30,6 +28,14 @@ class Cfg {
   }
 
   get api(){ return this.getConfig('api') }
+
+  getMysVersions(config = this.getConfig('config')) {
+    return { mysAppVersion: config.mysAppVersion, mysSdkVersion: config.mysSdkVersion }
+  }
+
+  getDsSalt(field, config = this.getConfig('config')) {
+    return config[field]
+  }
 
   /** 用户配置 */
   getConfig(app, y = true) {
@@ -62,60 +68,6 @@ class Cfg {
 
   setCk(ck, device_id) {
     return _.trim(ck, ';') + `; _MHYUUID=${device_id}; `
-  }
-
-  async saveSk(userId, data) {
-    const qq = String(userId || '')
-    const file = `${this.dir}/${qq}.yaml`
-    fs.mkdirSync(this.dir, { recursive: true })
-    let existing = {}
-    if (fs.existsSync(file)) {
-      try { existing = yaml.parse(fs.readFileSync(file, 'utf8')) || {} } catch { existing = {} }
-    }
-
-    const oldLtuids = new Set()
-    for (const [key, item] of Object.entries(existing || {})) {
-      const nested = item?.sk && typeof item.sk === 'object' ? item.sk : {}
-      const raw = typeof item === 'string' ? item : typeof item?.sk === 'string' ? item.sk : ''
-      const getRaw = field => raw.match(new RegExp(`(?:^|;\\s*)${field}=([^;]+)`))?.[1] || ''
-      const stuid = item?.stuid || nested.stuid || getRaw('stuid') || getRaw('ltuid') || getRaw('ltuid_v2') || (/^\d+$/.test(key) ? key : '')
-      if (stuid) oldLtuids.add(String(stuid))
-    }
-
-    let merged = {}
-    if (_.isEmpty(data)) {
-      if (fs.existsSync(file)) fs.unlinkSync(file)
-    } else {
-      // 保留该 QQ 原有的其他 Stoken 记录，避免新增绑定覆盖旧账号。
-      merged = existing?.uid ? data : { ...(existing || {}), ...(data || {}) }
-      fs.writeFileSync(file, yaml.stringify(merged), 'utf8')
-    }
-
-    const newLtuids = new Set()
-    for (const [key, item] of Object.entries(merged || {})) {
-      const nested = item?.sk && typeof item.sk === 'object' ? item.sk : {}
-      const raw = typeof item === 'string' ? item : typeof item?.sk === 'string' ? item.sk : ''
-      const getRaw = field => raw.match(new RegExp(`(?:^|;\\s*)${field}=([^;]+)`))?.[1] || ''
-      const stuid = item?.stuid || nested.stuid || getRaw('stuid') || getRaw('ltuid') || getRaw('ltuid_v2') || (/^\d+$/.test(key) ? key : '')
-      if (stuid) newLtuids.add(String(stuid))
-    }
-
-    const addedLtuids = [...newLtuids].filter(stuid => !oldLtuids.has(stuid))
-    const removedLtuids = [...oldLtuids].filter(stuid => !newLtuids.has(stuid))
-
-    // The remote scanner hook is emitted only for an actual QQ <-> ltuid set
-    // difference; refreshing CK/Ltoken or rewriting identical SK records emits nothing.
-    emitLtuidBindingChanged({
-      userId: qq,
-      addedLtuids,
-      removedLtuids,
-      source: 'genshin.saveSk'
-    })
-
-    // Keep the existing verification-stat bookkeeping unchanged.
-    for (const stuid of newLtuids) await VerificationStats.onQQBind(qq, stuid)
-    for (const stuid of removedLtuids) await VerificationStats.onQQUnbind(qq, stuid)
-    return true
   }
 
   async signCk(targetQQs = null) {
@@ -176,7 +128,7 @@ class Cfg {
     const Users = `select id as qq, ltuid, ck, device, uids  from Users 
 	 left join MysUsers on Users.ltuids Like '%' ||MysUsers.ltuid||'%'
 	 where ${all ? `` : `Users.id = '${qq}' and`}
-	Users.id is not null and MysUsers.ck is not null;`
+    Users.id is not null and MysUsers.ck is not null and MysUsers.type = 'mys';`
     try {
       const rows = await new Promise((resolve, reject) => {
         db.all(Users, [], (err, rows) => {
@@ -194,6 +146,7 @@ class Cfg {
           for (let i in Data[key]) {
             if (this.banUid[key]?.includes(Number(Data[key][i]))) continue
             let uid = String(Data[key][i])
+            if (!isDomesticUid(uid, key)) continue
             let ck = {
               [uid]: {
                 qq: row.qq,
@@ -231,6 +184,7 @@ class Cfg {
       let uid = String(Data[game][i])
       let usergame = JSON.parse(await redis.get(`genshin:usergame:${uid}:${game}_role`))
       if (usergame) {
+        if (!isDomesticContext(usergame.region, usergame.game_biz)) { delete cks[game][uid]; continue }
         let CK = {
           [uid]: {
             qq: row.qq,
@@ -251,7 +205,6 @@ class Cfg {
           res = await mysApi.getData('bh2_cn')
         } else {
           res = await mysApi.getData('bh3_cn')
-          if (res?.retcode !== 0) res = await mysApi.getData('bh3_global')
         }
 
         const roleList = res?.data?.list
@@ -296,7 +249,7 @@ class Cfg {
       let signSks = {}
       if (allow.size === 0) return { sks: signSks, ltuids: [] }
 
-      let allSks = source || await this.getsks(true, '', true)
+      let allSks = source || await this.getsks(true)
       for (let id in allSks)
         if (allow.has(String(allSks[id].userId))) signSks[id] = allSks[id]
 
@@ -305,7 +258,7 @@ class Cfg {
 
     if (Array.isArray(targetQQs)) return await collect(targetQQs)
 
-    const allSks = await this.getsks(true, '', true)
+    const allSks = await this.getsks(true)
     const candidateQQs = _.uniq(Object.values(allSks).map(item => String(item?.userId || '')).filter(Boolean))
     const autoQQs = await SignPermission.getAutoQQs('coin', candidateQQs)
     if (autoQQs === null) {
@@ -317,121 +270,44 @@ class Cfg {
     return await collect(autoQQs, allSks)
   }
 
-  async getsks(all, qq, sign, includeIncomplete = false) {
-    let list = {}
-    try {
-      const entries = []
-      if (all) {
-        const files = fs.readdirSync(`${this.dir}/`).filter(file => file.endsWith('.yaml'))
-        for (const file of files) {
-          const fileUserId = file.replace(/\.yaml$/i, '')
-          const parsed = yaml.parse(fs.readFileSync(`${this.dir}/${file}`, 'utf8')) || {}
-          if (!parsed || typeof parsed !== 'object') continue
-          for (const [key, item] of Object.entries(parsed)) {
-            entries.push({ key, item, fileUserId })
+  async getsks(all, qq, includeIncomplete = false) {
+    const list = {}
+    if (!fs.existsSync(this.dir)) return list
+    const files = all ? fs.readdirSync(this.dir).filter(name => name.endsWith('.yaml')) : [String(qq) + '.yaml']
+    for (const file of files) {
+      const fileUserId = file.slice(0, -5)
+      const filePath = `${this.dir}/${file}`
+      if (!fs.existsSync(filePath)) continue
+      try {
+        const records = yaml.parse(fs.readFileSync(filePath, 'utf8'))
+        for (const item of Object.values(records || {})) {
+          const stuid = skAccountId(item, fileUserId)
+          if (!stuid || (!includeIncomplete && !item.ltoken)) continue
+          const id = `${stuid}_${fileUserId}`
+          const current = list[id] ??= {
+            id, userId: fileUserId, stuid, type: 'mys',
+            stoken: item.stoken, mid: item.mid || '', ltoken: item.ltoken || '', roles: []
           }
-        }
-      } else {
-        const file = `${this.dir}/${String(qq)}.yaml`
-        if (!fs.existsSync(file)) return list
-        const parsed = yaml.parse(fs.readFileSync(file, 'utf8')) || {}
-        if (!parsed || typeof parsed !== 'object') return list
-        for (const [key, item] of Object.entries(parsed)) {
-          entries.push({ key, item, fileUserId: String(qq) })
-        }
-      }
-
-      for (const { key, item, fileUserId } of entries) {
-        const itemObj = item && typeof item === 'object' ? item : {}
-        const nestedSk = itemObj.sk && typeof itemObj.sk === 'object' ? itemObj.sk : {}
-        const rawSk = typeof item === 'string'
-          ? item
-          : typeof itemObj.sk === 'string' ? itemObj.sk : ''
-        const getRaw = (field) => rawSk.match(new RegExp(`(?:^|;\\s*)${field}=([^;]+)`))?.[1] || ''
-
-        const stuid = String(
-          itemObj.stuid ||
-          nestedSk.stuid ||
-          getRaw('stuid') ||
-          getRaw('ltuid') ||
-          getRaw('ltuid_v2') ||
-          (/^\d+$/.test(key) ? key : '')
-        )
-        const stoken = itemObj.stoken || nestedSk.stoken || getRaw('stoken') || getRaw('stoken_v2')
-        const mid = itemObj.mid || nestedSk.mid || getRaw('mid') || getRaw('account_mid_v2') || getRaw('ltmid_v2')
-        const ltoken = itemObj.ltoken || nestedSk.ltoken || getRaw('ltoken') || getRaw('ltoken_v2')
-        const region = itemObj.region || nestedSk.region || ''
-        const regionName = itemObj.region_name || nestedSk.region_name || ''
-        const gameBiz = itemObj.game_biz || nestedSk.game_biz || getRaw('game_biz') || ''
-        const legacyType = String(itemObj.type || nestedSk.type || '').toLowerCase()
-        const uid = itemObj.uid || nestedSk.uid || ''
-        const userId = itemObj.userId || nestedSk.userId || (/^\d+$/.test(String(fileUserId || '')) ? fileUserId : '')
-        const effectiveUserId = String(userId || '')
-        const role = {
-          uid: String(uid || ''),
-          region: String(region || ''),
-          region_name: String(regionName || ''),
-          game_biz: String(gameBiz || ''),
-          legacyType
-        }
-
-        if (!stoken || !stuid || (!includeIncomplete && !ltoken)) continue
-
-        const id = `${stuid}_${effectiveUserId || 'external'}`
-        if (!list[id]) {
-          list[id] = {
-            userId: effectiveUserId,
-            ltoken: ltoken || '',
-            stoken,
-            mid: mid || '',
-            stuid,
-            uid: role.uid,
-            region: role.region,
-            region_name: role.region_name,
-            game_biz: role.game_biz,
-            legacyType,
-            id,
-            roles: [],
-            sk: `stuid=${stuid};stoken=${stoken};mid=${mid || ''};${ltoken ? `ltoken=${ltoken};` : ''}`
+          current.ltoken ||= item.ltoken || ''
+          current.mid ||= item.mid || ''
+          const role = {
+            uid: String(item.uid || ''),
+            region: item.region || '',
+            region_name: item.region_name || '',
+            game_biz: item.game_biz || ''
           }
-        } else {
-          const current = list[id]
-          if (!current.ltoken && ltoken) current.ltoken = ltoken
-          if (!current.mid && mid) current.mid = mid
-          if (!current.stoken && stoken) current.stoken = stoken
+          if (!current.roles.some(entry => _.isEqual(entry, role))) current.roles.push(role)
         }
-
-        const roles = list[id].roles
-        const roleKey = [role.uid, role.region, role.region_name, role.game_biz, role.legacyType].join('|')
-        if (!roles.some(item => [item.uid, item.region, item.region_name, item.game_biz, item.legacyType].join('|') === roleKey)) {
-          roles.push(role)
-        }
+      } catch (error) {
+        logger.error(`[SK] 读取${file}失败：${error.message}`)
       }
+    }
 
-      for (const [id, item] of Object.entries(list)) {
-        const roles = item.roles || []
-        const resolution = resolveServerType(roles.length ? roles : [item])
-        item.type = resolution.type || ''
-        item.serverTypeStatus = resolution.status
-        item.serverTypeSource = resolution.source
-        item.serverTypeReason = resolution.reason
-
-        // 同一 stuid 可能在 YAML 中有多个游戏角色；保留全部 roles，
-        // 同时选取信息最完整的一条作为兼容旧调用方的顶层展示字段。
-        const score = role => [role.uid, role.region, role.region_name, role.game_biz].filter(Boolean).length
-        const primaryRole = [...roles].sort((a, b) => score(b) - score(a))[0]
-        if (primaryRole) {
-          item.uid = primaryRole.uid || item.uid
-          item.region = primaryRole.region || item.region
-          item.region_name = primaryRole.region_name || item.region_name
-          item.game_biz = primaryRole.game_biz || item.game_biz
-        }
-        item.sk = `stuid=${item.stuid};stoken=${item.stoken};mid=${item.mid || ''};${item.ltoken ? `ltoken=${item.ltoken};` : ''}`
-
-        if (sign && item.type !== 'mys') delete list[id]
-      }
-    } catch (error) {
-      logger.error('stoken获取失败：' + error)
+    for (const item of Object.values(list)) {
+      // 一个账号可能对应多个游戏角色，取信息最完整的一条用于展示。
+      const score = role => Object.values(role).filter(Boolean).length
+      Object.assign(item, _.maxBy(item.roles, score))
+      item.sk = `stuid=${item.stuid};stoken=${item.stoken};mid=${item.mid};${item.ltoken ? `ltoken=${item.ltoken};` : ''}`
     }
     return list
   }
@@ -441,15 +317,6 @@ class Cfg {
     if (!stuid || !ltoken || !fs.existsSync(this.dir)) return 0
     let updated = 0
 
-    const getRaw = (raw, key) => raw.match(new RegExp(`(?:^|;\\s*)${key}=([^;]+)`))?.[1] || ''
-    const setRawLtoken = (raw) => {
-      const value = String(raw || '')
-      if (/(^|;\\s*)ltoken(?:_v2)?\\s*=/i.test(value)) {
-        return value.replace(/(^|;\\s*)ltoken(?:_v2)?\\s*=[^;]*/i, `$1ltoken=${ltoken}`)
-      }
-      return `${value.replace(/;?\s*$/, '')};ltoken=${ltoken};`
-    }
-
     for (const file of fs.readdirSync(this.dir).filter(name => name.endsWith('.yaml'))) {
       const filePath = `${this.dir}/${file}`
       try {
@@ -457,26 +324,9 @@ class Cfg {
         if (!data || typeof data !== 'object') continue
         let changed = false
 
-        for (const [key, value] of Object.entries(data)) {
-          if (typeof value === 'string') {
-            const recordStuid = getRaw(value, 'stuid') || getRaw(value, 'ltuid') || (/^\d+$/.test(key) ? key : '')
-            if (String(recordStuid) === String(stuid)) {
-              data[key] = setRawLtoken(value)
-              changed = true
-              updated++
-            }
-            continue
-          }
-
-          if (!value || typeof value !== 'object') continue
-          const nested = value.sk && typeof value.sk === 'object' ? value.sk : {}
-          const rawSk = typeof value.sk === 'string' ? value.sk : ''
-          const recordStuid = value.stuid || nested.stuid || getRaw(rawSk, 'stuid') || getRaw(rawSk, 'ltuid') || (/^\d+$/.test(key) ? key : '')
-          if (String(recordStuid) !== String(stuid)) continue
-
+        for (const value of Object.values(data)) {
+          if (skAccountId(value, file.slice(0, -5)) !== String(stuid)) continue
           value.ltoken = ltoken
-          if (value.sk && typeof value.sk === 'object') value.sk.ltoken = ltoken
-          else if (typeof value.sk === 'string') value.sk = setRawLtoken(value.sk)
           changed = true
           updated++
         }
@@ -516,34 +366,18 @@ class Cfg {
     const file = `${this.dir}/${String(qq)}.yaml`
     if (!fs.existsSync(file)) return
     let sks = yaml.parse(fs.readFileSync(file, 'utf-8')) || {}
-    const oldLtuids = new Set()
-    for (const [key, item] of Object.entries(sks || {})) {
-      const nested = item?.sk && typeof item.sk === 'object' ? item.sk : {}
-      const raw = typeof item === 'string' ? item : typeof item?.sk === 'string' ? item.sk : ''
-      const rawStuid = raw.match(/(?:^|;\s*)(?:stuid|ltuid|ltuid_v2)=([^;]+)/)?.[1] || ''
-      const current = item?.stuid || nested.stuid || rawStuid || (/^\d+$/.test(key) ? key : '')
-      if (current) oldLtuids.add(String(current))
-    }
+    let removed = false
     for (const [key, item] of Object.entries(sks)) {
-      const nested = item?.sk && typeof item.sk === 'object' ? item.sk : {}
-      const raw = typeof item === 'string' ? item : typeof item?.sk === 'string' ? item.sk : ''
-      const rawStuid = raw.match(/(?:^|;\s*)(?:stuid|ltuid|ltuid_v2)=([^;]+)/)?.[1] || ''
-      const current = item?.stuid || nested.stuid || rawStuid || (/^\d+$/.test(key) ? key : '')
-      if (String(current) === String(stuid)) delete sks[key]
+      if (skAccountId(item, qq) !== String(stuid)) continue
+      delete sks[key]
+      removed = true
     }
+    if (!removed) return false
     logger.mark(`[qq:${qq}][stuid:${stuid}]删除失效sk`)
     if (_.isEmpty(sks)) fs.unlinkSync(file)
     else fs.writeFileSync(file, yaml.stringify(sks), 'utf8')
 
-    const newLtuids = new Set()
-    for (const [key, item] of Object.entries(sks || {})) {
-      const nested = item?.sk && typeof item.sk === 'object' ? item.sk : {}
-      const raw = typeof item === 'string' ? item : typeof item?.sk === 'string' ? item.sk : ''
-      const rawStuid = raw.match(/(?:^|;\s*)(?:stuid|ltuid|ltuid_v2)=([^;]+)/)?.[1] || ''
-      const current = item?.stuid || nested.stuid || rawStuid || (/^\d+$/.test(key) ? key : '')
-      if (current) newLtuids.add(String(current))
-    }
-    const removedLtuids = [...oldLtuids].filter(value => !newLtuids.has(value))
+    const removedLtuids = [String(stuid)]
     emitLtuidBindingChanged({
       userId: String(qq),
       addedLtuids: [],
@@ -565,10 +399,6 @@ class Cfg {
     return msg
   }
 
-  startGT () {
-    let apiCfg = this.getConfig('api')
-    if (apiCfg.startApi && apiCfg.Host && apiCfg.Port && apiCfg.Address) new GT_Manual().load()
-  }
 }
 
 export default new Cfg()

@@ -12,7 +12,6 @@ import moment from 'moment'
 import _ from 'lodash'
 
 let signing = false
-let finishTime
 let Nosign = 0
 
 function isMasterQQ(qq) {
@@ -21,6 +20,15 @@ function isMasterQQ(qq) {
 
 function isInvalidSkResponse(res) {
     return Number(res?.retcode) === -100 || MysApi.isLoginError(res)
+}
+
+function formatQQList(title, count, qqs, perLine) {
+    const suffix = count === qqs.length ? '' : `（${count} 个账号）`
+    const lines = [`${title}${suffix}：`]
+    const entries = qqs.map((qq, index) => `${index + 1}.${qq}`)
+    for (let i = 0; i < entries.length; i += perLine)
+        lines.push(entries.slice(i, i + perLine).join('，'))
+    return lines.join('\n')
 }
 
 export default class BBsSign extends base {
@@ -35,7 +43,7 @@ export default class BBsSign extends base {
 
     static async coinSign(e) {
         let BbsSign = new BBsSign(e)
-        let sks = await Cfg.getsks(false, e.user_id, true)
+        let sks = await Cfg.getsks(false, e.user_id)
         if (_.isEmpty(sks)) return []
 
         let starRail = BbsSign.getDataList('星铁')?.[0]
@@ -175,7 +183,7 @@ export default class BBsSign extends base {
     static async bbsSign(e, name) {
         let BbsSign = new BBsSign(e)
 
-        let sks = await Cfg.getsks(false, e.user_id, true)
+        let sks = await Cfg.getsks(false, e.user_id)
         if (_.isEmpty(sks)) {
             e.reply(['\n请【#扫码登录】后签到米币', BbsSign.button], false, { at: true })
             return false
@@ -206,7 +214,7 @@ export default class BBsSign extends base {
             }
 
             try {
-                let sks = await Cfg.getsks(false, qq, true)
+                let sks = await Cfg.getsks(false, qq)
                 if (_.isEmpty(sks)) {
                     results.push({ qq, message: '未找到可用stoken' })
                     continue
@@ -484,7 +492,7 @@ export default class BBsSign extends base {
         this.failNum = 0
         this.invalidNum = 0
         this.invalidqq = []
-        // 所有未成功（包括 SK 失效）的 QQ，按 QQ 去重后统一输出。
+        // 按账号计数，分别在 SK 失效和其他失败两类中按 QQ 去重。
         this.failedqq = []
 
         let tips = [
@@ -494,65 +502,38 @@ export default class BBsSign extends base {
         logger.mark(`米币签到sk:${ltuids.length}个，待处理:${pending.length}个`)
         await this.send(manual, tips)
 
-        let promises = []
-
         for (let item of pending) {
             let verificationUser = manual
                 ? VerificationStats.context(this.e, this.e?.user_id, { qq: item.sk.userId, community: true, cookie: item.sk.sk, ltuid: item.sk.stuid })
                 : VerificationStats.context(null, item.sk.userId, { qq: item.sk.userId, community: true, cookie: item.sk.sk, ltuid: item.sk.stuid })
 
-            // 仅自动米币签到任务中，主人账号升级为完整 #mys全部签到。
-            if (item.ownerFull) {
-                let res = await this.getbbsSign(item.sk, forums, 15, verificationUser)
-                await this.result(res, item.sk.userId)
-                continue
-            }
-
-            if (this.set.ddos) {
-                promises.push(
-                    this.getCoinSign(item.sk, forums, starRail, verificationUser)
-                        .then(resp => ({ userId: item.sk.userId, ...resp }))
-                        .catch(error => {
-                            logger.error(`[米币签到]QQ:${item.sk.userId} 执行异常：${error}`)
-                            return { userId: item.sk.userId, retcode: -1 }
-                        })
-                )
-            } else {
-                let res = await this.getCoinSign(item.sk, forums, starRail, verificationUser)
-                await this.result(res, item.sk.userId)
-            }
-        }
-
-        if (promises.length) {
-            let ret = []
+            // 主人账号在自动任务中执行完整社区签到，其余账号按顺序完成米币任务。
+            let res
             try {
-                ret = await Promise.all(promises)
+                res = item.ownerFull
+                    ? await this.getbbsSign(item.sk, forums, 15, verificationUser)
+                    : await this.getCoinSign(item.sk, forums, starRail, verificationUser)
             } catch (error) {
-                logger.error(error)
+                logger.error(`[米币签到]QQ:${item.sk.userId} 执行异常：${error}`)
+                res = { retcode: -1 }
             }
-            for (let res of ret)
-                await this.result(res, res.userId)
+            await this.result(res, item.sk.userId)
         }
 
         const END = moment().unix()
-        let msg = `【米币签到任务完成】\n总耗时：${Cfg.countTime(END - START)}\n成功：${this.sucNum} | 已签：${this.finshNum} | 失败：${this.failNum}`
-
-        if (this.failedqq.length > 0) {
-            msg += `\n签到失败QQ（包含SK失效）：\n`
-            let qq = this.failedqq.slice()
-            let qqnum = this.set.invalid || 2
-            msg += qq.map((e, i) => {
-                let line = `${i + 1}. ${e}`
-                if ((i + 1) % qqnum === 0) line += '\n'
-                else line += '，'
-                return line
-            })
-        }
-
+        const width = Number(this.set.invalid)
+        const perLine = Number.isSafeInteger(width) && width > 0 ? width : 2
+        const sections = [[
+            '【米币签到任务完成】',
+            `总耗时：${Cfg.countTime(END - START)}`,
+            `成功：${this.sucNum} | 已签：${this.finshNum} | 失败：${this.invalidNum + this.failNum}`
+        ].join('\n')]
         if (this.invalidNum > 0)
-            msg += `\nSK失效：${this.invalidNum}`
+            sections.push(formatQQList('SK 失效', this.invalidNum, this.invalidqq, perLine))
+        if (this.failNum > 0)
+            sections.push(formatQQList('其他失效', this.failNum, this.failedqq, perLine))
 
-        await this.send(manual, msg)
+        await this.send(manual, sections.join('\n\n'))
         } finally {
             signing = false
             Nosign = 0
@@ -567,6 +548,7 @@ export default class BBsSign extends base {
             groups: this.white.bbsPush,
             masterQQ: manual ? undefined : cfg.masterQQ,
             master: manual ? undefined : cfg.master,
+            notifyMaster: this.white.notifyMaster,
             label: '社区签到推送'
         })
     }
@@ -583,7 +565,6 @@ export default class BBsSign extends base {
         else if (res?.retcode === -100) {
             this.invalidNum++
             addQQ(this.invalidqq)
-            addQQ(this.failedqq)
         } else {
             this.failNum++
             addQQ(this.failedqq)

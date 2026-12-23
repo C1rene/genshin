@@ -15,11 +15,7 @@ function paths(uid) {
   const local = path.join(DATA_DIR, `${uid}.json`)
   const root = path.join('data', 'ZZZ-Plugin')
   const plugin = path.join('plugins', 'ZZZ-Plugin')
-  const modern = path.join(root, 'monthly')
-  const legacy = path.join(plugin, 'data', 'monthly')
-  // A migrated tree is authoritative even when this UID has no file yet.
-  const monthly = fs.existsSync(path.join(root, '.zzz-data-migrated')) || fs.existsSync(modern)
-    ? modern : fs.existsSync(legacy) ? legacy : fs.existsSync(plugin) ? modern : null
+  const monthly = fs.existsSync(root) || fs.existsSync(plugin) ? path.join(root, 'monthly') : null
   return { local, shared: monthly && path.join(monthly, `${uid}.json`) }
 }
 

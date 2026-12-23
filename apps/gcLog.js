@@ -4,7 +4,6 @@ import GachaLog from "../model/gachaLog.js"
 import ExportLog from "../model/exportLog.js"
 import { getAttachment } from "../model/gachaFile.js"
 
-const _path = process.cwd() + "/plugins/genshin"
 
 export class gcLog extends plugin {
   constructor() {

@@ -2,7 +2,6 @@ import moment from 'moment'
 import BaseModel from './BaseModel.js'
 import MysUtil from './MysUtil.js'
 
-const servs = ['mys', 'hoyolab']
 // 超时时间不必精确，直接定24小时即可
 const EX = 3600 * 24
 const redisKeyRoot = 'Yz:cache:'
@@ -26,7 +25,7 @@ export default class DailyCache extends BaseModel {
    * @param game
    * * 为空则返回与serv无关的dailyCache
    * * 传入UID，会返回UID对应serv的cache对象
-   * * 传入servKey (mys/hoyolab)，会返回指定的servCache
+   * * 传入servKey (mys)，会返回指定的servCache
    * @returns {DailyCache}
    */
   static create (uid, game = 'config') {
@@ -35,45 +34,15 @@ export default class DailyCache extends BaseModel {
 
   // 内部方法：获取redis表前缀
   static getStoreKey (uid, game = 'config') {
-    let key, serv
+    let key
     if (!uid || game === 'config') {
       key = 'sys:config'
     } else {
       game = MysUtil.getGameKey(game)
-      if (game == 'bh3') {
-        if (Number(uid)) {
-        key = 'sys:config'
-        } else {
-          serv = /^hoyo|^os/i.test(uid) ? servs[1] : servs[0]
-          key = `${game}:${serv}`
-        }
-      } else {
-        if (game == 'bh2') {
-          serv = servs[0]
-        } else if (game == 'wd') {
-          serv = /^(10|20)[0-9]{7}|^hoyo|^os/i.test(uid) ? servs[1] : servs[0]
-        } else {
-          serv = /^(1[0-9]|[6-9])[0-9]{8}|^hoyo|^os/i.test(uid) ? servs[1] : servs[0]
-        }
-        key = `${game}:${serv}`
-      }
+      key = game === 'bh3' && Number(uid) ? 'sys:config' : game + ':mys'
     }
     const date = moment().format('MM-DD')
     return `${key}-${date}`
-  }
-
-  /**
-   * 遍历所有servCache
-   * @param fn
-   * @returns {Promise<void>}
-   */
-  static async eachCache (fn) {
-    for (const serv of servs) {
-      let cache = DailyCache.create(serv)
-      if (cache) {
-        await fn(cache)
-      }
-    }
   }
 
   /**
@@ -82,8 +51,8 @@ export default class DailyCache extends BaseModel {
   static async clearOutdatedData () {
     let keys = await redis.keys(`${redisKeyRoot}*`)
     const date = moment().format('MM-DD')
-    const testReg = new RegExp(`^${redisKeyRoot}(mys|hoyolab|config)-\\d{2}-\\d{2}`)
-    const todayReg = new RegExp(`^${redisKeyRoot}(mys|hoyolab|config)-${date}`)
+    const testReg = new RegExp(`^${redisKeyRoot}(mys|config)-\\d{2}-\\d{2}`)
+    const todayReg = new RegExp(`^${redisKeyRoot}(mys|config)-${date}`)
     for (let key of keys) {
       if (testReg.test(key) && !todayReg.test(key)) {
         await redis.del(key)
@@ -153,41 +122,6 @@ export default class DailyCache extends BaseModel {
   async empty (table) {
     await redis.del(this.getTableKey(table))
     await redis.del(this.getTableKey(table, 'count'))
-  }
-
-  /**
-   * 获取表指定key内容
-   * @param table 表名
-   * @param key 数据存储key
-   * @param decode 是否对内容进行decode
-   * @returns {Promise<any|boolean>}
-   */
-  async kGet (table, key, decode = false) {
-    let value = await redis.hGet(this.getTableKey(table), '' + key)
-    return DailyCache.decodeValue(value, decode)
-  }
-
-  /**
-   * 设置表指定key内容
-   * @param table 表名
-   * @param key 数据存储key
-   * @param value 数据，若传入对象或数组会自动encode
-   * @returns {Promise<void>}
-   */
-  async kSet (table, key, value) {
-    value = DailyCache.encodeValue(value)
-    await redis.hSet(this.getTableKey(table), '' + key, value)
-    await this.exTable(this.getTableKey(table))
-  }
-
-  /**
-   * 删除表中指定key内容
-   * @param table 表名
-   * @param key 数据存储key
-   * @returns {Promise<number>}
-   */
-  async kDel (table, key) {
-    return await redis.hDel(this.getTableKey(table), '' + key)
   }
 
   /**

@@ -12,7 +12,6 @@ export default class getDeviceFp {
         game,
         biz,
         server,
-        isOs: /(?:os_(?:usa|euro|asia|cht)|prod_(?:official_(?:us|usa|eu|eur|asia|cht|tw|hk|kr)|gf_(?:us|usa|eu|eur|jp|sg|asia|cht|tw|hk|kr))|global)/i.test(`${server || ''} ${biz || ''}`)
       })
       if (!record?.deviceFp || !record?.deviceId || !record?.profile) {
         return { deviceFp: null, deviceId: null, profile: null }

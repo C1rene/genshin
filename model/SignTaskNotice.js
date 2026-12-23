@@ -98,7 +98,7 @@ export async function sendSignTaskNotice(msg, {
   groups,
   masterQQ,
   master,
-  notifyMaster = true,
+  notifyMaster,
   firstMasterOnly = false,
   label = '签到推送',
   waitForGroup,
@@ -147,7 +147,7 @@ export async function sendSignTaskNotice(msg, {
   // 优先按 masterQQ 顺序尝试，补上只在 bot->master 映射中配置的主人；
   // 首个主人私聊成功后停止回退，避免多机器人重复通知。
   const masterIds = [...new Set([...asList(masterQQ).map(textId).filter(usableId), ...bindings.keys()])]
-  const notifyTargets = notifyMaster ? (firstMasterOnly ? masterIds.slice(0, 1) : masterIds) : []
+  const notifyTargets = notifyMaster === true ? (firstMasterOnly ? masterIds.slice(0, 1) : masterIds) : []
   for (const userId of notifyTargets) {
     const binding = bindings.get(userId)
     const sent = await send(`主人 ${userId}`, () => {

@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import yaml from 'yaml'
+import { skAccountId } from './mys/serverType.js'
 import { UserDB } from './db/index.js'
 import {
   cleanId,
@@ -55,13 +56,14 @@ function normalizeDetached(value = {}) {
     for (const [ltuidValue, snapshot] of Object.entries(snapshots)) {
       const ltuid = cleanId(ltuidValue)
       if (!ltuid || ltuid === 'unknown') continue
-      const stats = normalizeCounter(snapshot?.stats || snapshot)
-      const community = normalizeCounter(snapshot?.community)
+      if (!snapshot?.stats || typeof snapshot.stats !== 'object' || Array.isArray(snapshot.stats)) continue
+      const stats = normalizeCounter(snapshot.stats)
+      const community = normalizeCounter(snapshot.community)
       if (!hasCounterData(stats) && !hasCounterData(community)) continue
       normalized[ltuid] = {
         stats,
         community,
-        detachedAt: cleanText(snapshot?.detachedAt, 40)
+        detachedAt: cleanText(snapshot.detachedAt, 40)
       }
     }
     if (Object.keys(normalized).length) result[qq] = normalized
@@ -157,7 +159,7 @@ function firstCleanText(values, max = 60) {
 }
 
 function parseLtuid(cookie) {
-  const match = String(cookie || '').match(/(?:^|[;\s])(?:ltuid_v2|account_id_v2|ltuid|account_id|stuid)=(\d+)/)
+  const match = String(cookie || '').match(/(?:^|[;\s])(?:ltuid_v2|account_id_v2|stuid)=(\d+)/)
   return match?.[1] || ''
 }
 
@@ -295,19 +297,6 @@ function groupNicknameFromBot(ref, qq) {
   return firstCleanText([member?.card, member?.nickname, member?.info?.card, member?.info?.nickname], 40)
 }
 
-function parseSkIdentity(item, key, fileQQ) {
-  const value = item && typeof item === 'object' ? item : {}
-  const nested = value.sk && typeof value.sk === 'object' ? value.sk : {}
-  const raw = typeof item === 'string' ? item : typeof value.sk === 'string' ? value.sk : ''
-  const getRaw = field => raw.match(new RegExp(`(?:^|;\\s*)${field}=([^;]+)`))?.[1] || ''
-  const ltuid = cleanId(
-    value.stuid || nested.stuid || getRaw('stuid') || getRaw('ltuid') ||
-    getRaw('ltuid_v2') || (/^\d+$/.test(String(key || '')) ? key : '')
-  )
-  const qq = cleanId(value.userId || nested.userId || fileQQ)
-  return { qq, ltuid }
-}
-
 async function loadIdentityMap() {
   const qqToLtuids = {}
   const qqNames = {}
@@ -345,9 +334,9 @@ async function loadIdentityMap() {
         try {
           const parsed = yaml.parse(fs.readFileSync(path.join(skDir, filename), 'utf8')) || {}
           if (!parsed || typeof parsed !== 'object') continue
-          for (const [key, item] of Object.entries(parsed)) {
-            const identity = parseSkIdentity(item, key, fileQQ)
-            add(identity.qq, identity.ltuid)
+          for (const item of Object.values(parsed)) {
+            const ltuid = skAccountId(item, fileQQ)
+            if (ltuid) add(fileQQ, ltuid)
           }
         } catch (error) {
           complete = false
@@ -719,10 +708,6 @@ export default {
     return increment('passed', meta)
   },
 
-  getStats() {
-    return read()
-  },
-
   getSummary,
   getReportData,
   context,
@@ -739,18 +724,6 @@ export default {
       if (changed) write(data)
       return changed
     })
-  },
-  async getQQBindingsMap() {
-    return (await loadIdentityMap()).qqToLtuids
-  },
-  resolveNickname(qq, e) {
-    return nicknameFromEvent(e, qq) || nicknameFromBot(qq)
-  },
-  resolveGroupName(groupId, e) {
-    return groupNameFromEvent(e, groupId) || groupNameFromBot(groupRef(groupId, e))
-  },
-  resolveGroupNickname(groupId, qq, e) {
-    return groupNicknameFromBot(groupRef(groupId, e), qq)
   },
   file
 }

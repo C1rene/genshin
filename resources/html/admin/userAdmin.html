@@ -27,20 +27,10 @@
           <i>({{mysCount?.normal}}/{{mysCount?.disable}})</i>
         </span>
       </li>
-      {{set hoyoCount = servs?.hoyolab?.count }}
-      <li>
-        <strong>
-          <b>HoyoLab</b>
-          <i>可用CK / 失效CK</i>
-        </strong>
-        <span>{{hoyoCount?.normal}}
-          <i>({{hoyoCount?.normal}}/{{hoyoCount?.disable}})</i>
-        </span>
-      </li>
     </ul>
-    <div class="cookie-type">{{mysCount.last}} / {{hoyoCount.last}}</div>
+    <div class="cookie-type">{{mysCount.last}}</div>
   </div>
-  {{set servName = {mys:'米游社', hoyolab:'HoyoLab'} }}
+  {{set servName = {mys:'米游社'} }}
   {{set uidLimit = 60 }}
   {{each servs servData servKey}}
   <div class="cont-title">{{servName[servKey]}}-CK列表 (请求次数 / CK-Ltuid)</div>

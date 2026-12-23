@@ -48,7 +48,8 @@ export class role extends plugin {
   /** 初始化配置文件 */
   async init() {
 
-    let pubCk = './plugins/genshin/config/mys.pubCk.yaml'
+    // 锅巴面板需要此文件。只在首次缺失时创建空列表，不读取或覆盖已有内容。
+    const pubCk = './plugins/genshin/config/mys.pubCk.yaml'
     if (!fs.existsSync(pubCk)) {
       fs.copyFileSync('./plugins/genshin/defSet/mys/pubCk.yaml', pubCk)
     }

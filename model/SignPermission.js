@@ -173,9 +173,7 @@ function getWhite() {
     gameGroup: asList(white.gameGroup),
     bbsGroup: asList(white.bbsGroup),
     signPush: asList(white.signPush),
-    bbsPush: asList(white.bbsPush),
-    // 新开关默认开启，兼容升级前“自动游戏签到通知主人”的行为。
-    notifyMaster: white.notifyMaster !== false
+    bbsPush: asList(white.bbsPush)
   }
 }
 

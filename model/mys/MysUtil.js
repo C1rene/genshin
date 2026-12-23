@@ -68,7 +68,7 @@ const MysUtil = {
 
   // 循环server
   async eachServ (fn) {
-    await Data.forEach(['mys', 'hoyolab'], fn)
+    await Data.forEach(['mys'], fn)
   }
 }
 export default MysUtil

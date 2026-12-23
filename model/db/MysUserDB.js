@@ -9,7 +9,7 @@ const COLUMNS = {
     primaryKey: true
   },
 
-  // MysUser类型，mys / hoyolab
+  // MysUser类型，mys
   type: {
     type: Types.STRING,
     defaultValue: 'mys',

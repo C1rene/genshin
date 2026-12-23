@@ -23,7 +23,7 @@ export class MysHandler extends plugin {
    */
   async mysReqErrHandler(e, args, reject) {
     let { mysApi, res } = args
-
+    if (!Cfg.api.handleQueryVerification) return reject()
     // 仅调用过码(供其他插件使用)
     if (args.OnlyGtest) return await Mys.geetest(e, mysApi, res?.retcode)
 
@@ -41,7 +41,7 @@ export class MysHandler extends plugin {
     } else if (apiCfg.type == 2) {
       apiCheck = !apiCfg.api && !apiCfg.resapi && !apiCfg.key && !apiCfg.query && !apiCfg.resquery
     }
-    if ([1, 2].includes(apiCfg.GtestType) && apiCheck) {
+    if (apiCheck) {
       return reject('genshin: 未正确填写配置文件[api.yaml]')
     }
 

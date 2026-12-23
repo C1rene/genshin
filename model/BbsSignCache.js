@@ -19,24 +19,16 @@ function normalizeLikes(value) {
     return Math.min(15, Math.floor(num))
 }
 
-function normalizeForum(value) {
-    // 兼容旧缓存：原先论坛状态直接保存为 true/false。
-    if (typeof value === 'boolean')
-        return { signed: value, likes: 0 }
-
-    if (!value || typeof value !== 'object' || Array.isArray(value))
-        return { likes: 0 }
-
-    let result = { likes: normalizeLikes(value.likes) }
-    if (typeof value.signed === 'boolean') result.signed = value.signed
-    return result
-}
-
 function normalizeForums(forums) {
-    let result = {}
+    const result = {}
     if (!forums || typeof forums !== 'object' || Array.isArray(forums)) return result
-    for (let [key, value] of Object.entries(forums))
-        result[normalize(key)] = normalizeForum(value)
+    for (const [key, value] of Object.entries(forums)) {
+        const forumKey = normalize(key)
+        if (!forumKey || !value || typeof value !== 'object' || Array.isArray(value)) continue
+        const info = { likes: normalizeLikes(value.likes) }
+        if (typeof value.signed === 'boolean') info.signed = value.signed
+        result[forumKey] = info
+    }
     return result
 }
 
@@ -97,22 +89,13 @@ function updateRecord(qq, mysUid, patch = {}) {
         next.coinSigned = patch.coinSigned
 
     if (patch.forums && typeof patch.forums === 'object' && !Array.isArray(patch.forums)) {
-        for (let [forumKey, forumPatch] of Object.entries(patch.forums)) {
-            forumKey = normalize(forumKey)
-            if (!forumKey) continue
-
-            let oldForum = normalizeForum(next.forums[forumKey])
-            if (typeof forumPatch === 'boolean') {
-                next.forums[forumKey] = { ...oldForum, signed: forumPatch }
-                continue
-            }
-
-            if (forumPatch && typeof forumPatch === 'object') {
-                let merged = { ...oldForum }
-                if (typeof forumPatch.signed === 'boolean') merged.signed = forumPatch.signed
-                if (forumPatch.likes !== undefined) merged.likes = normalizeLikes(forumPatch.likes)
-                next.forums[forumKey] = merged
-            }
+        for (const [key, forumPatch] of Object.entries(patch.forums)) {
+            const forumKey = normalize(key)
+            if (!forumKey || !forumPatch || typeof forumPatch !== 'object' || Array.isArray(forumPatch)) continue
+            const merged = { likes: 0, ...next.forums[forumKey] }
+            if (typeof forumPatch.signed === 'boolean') merged.signed = forumPatch.signed
+            if (forumPatch.likes !== undefined) merged.likes = normalizeLikes(forumPatch.likes)
+            next.forums[forumKey] = merged
         }
     }
 
@@ -131,7 +114,7 @@ function getCoinStatus(qq, mysUid) {
     if (record.coinSigned === true) return true
     if (record.coinSigned === false) return false
 
-    if (Object.values(record.forums || {}).some(item => normalizeForum(item).signed === true))
+    if (Object.values(record.forums).some(item => item.signed === true))
         return true
 
     return null
@@ -144,9 +127,8 @@ function setCoinStatus(qq, mysUid, status) {
 function getForumInfo(qq, mysUid, forumId) {
     let record = getRecord(qq, mysUid)
     if (!record) return null
-    let key = normalize(forumId)
-    if (!key || record.forums?.[key] === undefined) return null
-    return normalizeForum(record.forums[key])
+    const key = normalize(forumId)
+    return Object.hasOwn(record.forums, key) ? record.forums[key] : null
 }
 
 function getForumStatus(qq, mysUid, forumId) {

@@ -1,5 +1,21 @@
+# 米游社 App 版本
+mysAppVersion: '2.121.0'
+# 米游社 SDK 版本（获取设备 FP 时使用的 packageVersion）
+mysSdkVersion: '2.44.0'
+
 #插件优先级
 priority: 100
+
+
+# DS Salt设置
+# 社区操作鉴权（设备登录与保存、三款游戏充值记录的 AuthKey、米游币与任务、社区签到状态、帖子列表、点赞和社区验证）
+dsSaltBbs: '7844220d13c4e77bdbe154d95147d8d6'
+# 游戏每日签到（提交游戏签到、查询签到状态和奖励列表）
+dsSaltGameSign: 'd07ea534b4de60624e6fdeaab893c2f6'
+# 游戏数据查询（体力、角色、深渊、账本等查询，以及设备 FP、兑换码使用和通用验证等请求）
+dsSaltQuery: 'xV8v4Qu54lUKrEYFZkJhB8cuOh9Asafs'
+# 社区板块签到（提交米游社板块签到，含米币签到任务）
+dsSaltBbsSign: 't0qEgfub6cvueAPgR5m9aQWWVciEer7v'
 
 #是否自动签到
 AutoSign: true
@@ -25,10 +41,6 @@ AutobbsSign: true
 bbsSignTime: 0 10 0 * * ?
 #签到重试次数
 bbsRetry: 3
-#真的要这样做咩？(不要大晚上d捏)
-ddos: false
-#每次签到sk数(不建议太高嗷，小心429捏！)
-ddostime: 10
 
 #是否开启体力查询
 Note: false
@@ -49,8 +61,8 @@ TaskMsg: 哥哥（姐姐）你的体力快满了哦~
 
 #失效qq每行显示个数
 invalid: 2
-#自动签到是否启用群和QQ白名单规则，关闭则仅使用QQ白名单
-whiteGroup: true
+# 自动签到是否启用群和 QQ 白名单规则。关闭时按对应的 QQ 白名单筛选，名单为空不限制 QQ。
+whiteGroup: false
 
 #本体过码重试次数
 retrytime: 2

@@ -1,6 +1,5 @@
 import plugin from '../../../lib/plugins/plugin.js'
 import Ledger from '../model/ledger.js'
-import puppeteer from '../../../lib/puppeteer/puppeteer.js'
 import fs from 'node:fs'
 
 export class ledger extends plugin {

@@ -28,7 +28,7 @@ export default class MysSign extends base {
 
         let { cks, uids } = await Cfg.getcks(false, e.user_id)
 
-        if (_.every(cks, _.isEmpty)) return e.reply(['无法签到，请发送【#ck帮助】查看配置教程\n或尝试【#刷新ck】', segment.button([
+        if (_.every(cks, _.isEmpty)) return e.reply(['无法签到，请先【#扫码登录】绑定账号\n或尝试【#刷新ck】', segment.button([
             { text: '#ck帮助', callback: '#ck帮助' },
             { text: '#sk帮助', callback: '#sk帮助' }
         ],[
@@ -569,7 +569,7 @@ export default class MysSign extends base {
             groups: this.white.signPush,
             masterQQ: manual ? undefined : cfg.masterQQ,
             master: manual ? undefined : cfg.master,
-            notifyMaster: manual || this.white.notifyMaster !== false,
+            notifyMaster: this.white.notifyMaster,
             firstMasterOnly: true,
             label: '游戏签到推送',
             waitForGroup: () => common.sleep(1000)
@@ -607,12 +607,8 @@ export default class MysSign extends base {
             }
 
             let game = ['gs', 'sr', 'zzz', 'pet'].includes(gameHint) ? gameHint : ''
-            if (!game && /^hyg_(?:cn|global)$/.test(String(sk.game_biz || ''))) game = 'pet'
-            if (!game && sk.type == 'hoyolab') {
-                if (/os_/.test(sk.region)) game = 'gs'
-                else if (/official/.test(sk.region)) game = 'sr'
-                else if (/_us|_eu|_jp|_sg/.test(sk.region)) game = 'zzz'
-            } else if (!game) {
+            if (!game && /^hyg_cn$/.test(String(sk.game_biz || ''))) game = 'pet'
+            if (!game) {
                 if (/cn_/.test(sk.region)) game = 'gs'
                 else if (/_cn/.test(sk.region)) game = String(sk.uid || '').length < 10 ? 'zzz' : 'sr'
             }
@@ -624,21 +620,13 @@ export default class MysSign extends base {
 
             let mysUser = await MysUser.create(sk.stuid)
             let mysApi = new MysApi(targetUid, sk.sk, { game, device: mysUser?.device })
-            let isGlobal = !/cn_|_cn/.test(mysApi.getServer())
             let ltoken = ''
             let cookieToken = ''
 
-            if (isGlobal) {
-                let res = await mysApi.getData('getBySToken')
-                let tokens = res?.data?.tokens || []
-                ltoken = (tokens.find(item => Number(item.token_type) === 2) || tokens[0])?.token || ''
-                cookieToken = (tokens.find(item => Number(item.token_type) === 4) || tokens[1])?.token || ''
-            } else {
-                let ltokenRes = await mysApi.getData('exchange', { token: sk.stoken, type: 2, mid: sk.mid })
-                let cookieRes = await mysApi.getData('exchange', { token: sk.stoken, type: 4, mid: sk.mid })
-                ltoken = ltokenRes?.data?.token?.token || ''
-                cookieToken = cookieRes?.data?.token?.token || ''
-            }
+            let ltokenRes = await mysApi.getData('exchange', { token: sk.stoken, type: 2, mid: sk.mid })
+            let cookieRes = await mysApi.getData('exchange', { token: sk.stoken, type: 4, mid: sk.mid })
+            ltoken = ltokenRes?.data?.token?.token || ''
+            cookieToken = cookieRes?.data?.token?.token || ''
 
             if (!ltoken || !cookieToken) {
                 logger.error(`[刷新CK][QQ:${qq}][ltuid:${sk.stuid}]Stoken 交换失败`)
@@ -661,7 +649,7 @@ export default class MysSign extends base {
     }
 
     async getStoken(qq) {
-        let sks = await Cfg.getsks(false, qq, false, true)
+        let sks = await Cfg.getsks(false, qq, true)
         if (_.isEmpty(sks)) {
             this.EmptyStoken = true
             return false

@@ -2,7 +2,6 @@ import base from './base.js'
 import gsCfg from './gsCfg.js'
 import lodash from 'lodash'
 import moment from 'moment'
-import fetch from 'node-fetch'
 import { Character, Weapon } from '#miao.models'
 
 export default class GachaData extends base {

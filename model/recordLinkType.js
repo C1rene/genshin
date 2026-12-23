@@ -1,3 +1,4 @@
+import { isDomesticContext } from './mys/serverType.js'
 /**
  * 识别抽卡/充值记录链接类型。
  *
@@ -60,6 +61,7 @@ export function inspectRecordLink (message = '') {
   const isSrPay = !isGacha && isStarRail && hasPayMarker
 
   return {
+    domestic: isDomesticContext(region, gameBiz) && (!hostname || !/(?:^|\.)(?:hoyolab|hoyoverse)\.com$/i.test(hostname)),
     raw,
     authkey,
     authAppid,

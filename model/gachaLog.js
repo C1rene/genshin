@@ -1,3 +1,4 @@
+import { cnServer, isDomesticUid, isDomesticContext } from './mys/serverType.js'
 import base from "./base.js"
 import fetch from "node-fetch"
 import { mergePool } from "./uigf.js"
@@ -99,6 +100,10 @@ export default class GachaLog extends base {
     // 已明确识别为充值/自助查询的链接不进入抽卡模块，避免 csc authkey 被误校验。
     const link = inspectRecordLink(url)
     if (link.isSrPay) return false
+    if (!link.domestic) {
+      this.e.reply('仅支持国服抽卡链接')
+      return false
+    }
 
     // timestamp=1641338980〈=zh-cn 修复链接有奇怪符号
     url = url.replace(/〈=/g, "&")
@@ -125,13 +130,16 @@ export default class GachaLog extends base {
   }
 
   async checkUrl(param) {
+    if (!isDomesticContext(param.region, param.game_biz)) {
+      await this.e.reply('仅支持国服抽卡链接')
+      return false
+    }
     this.firstPage = null
     const type = this.pool[0].type
     const first = region => this.requestPage({ gacha_type: type, size: 20, page: 1, end_id: 0, authkey: param.authkey, region })
     let res
     if (!param.region) {
       res = await first(this.e.isSr ? "prod_gf_cn" : "cn_gf01")
-      if (!res?.data?.region) res = await first(this.e.isSr ? "prod_official_usa" : "os_usa")
       if (!res?.data?.region) {
         await this.e.reply("链接复制错误或已失效")
         return false
@@ -172,6 +180,10 @@ export default class GachaLog extends base {
         await this.e.reply('抽卡记录中缺少角色信息，请稍后重试')
         return false
       }
+      if (!isDomesticUid(res.data.list[0].uid, this.e.isSr ? 'sr' : 'gs') || !isDomesticContext(res.data.region)) {
+        await this.e.reply('仅支持国服抽卡记录')
+        return false
+      }
       this.uid = res.data.list[0].uid
       this.firstPage = res
       await redis.setEx(this.uidKey, 3600 * 24 * 30, String(this.uid))
@@ -194,13 +206,10 @@ export default class GachaLog extends base {
   }
 
   async logApi(param) {
+    const regions = this.e.isSr ? ['prod_gf_cn', 'prod_qd_cn'] : ['cn_gf01', 'cn_qd01']
+    if (!regions.includes(param.region)) return { retcode: -1, message: '仅支持国服抽卡记录' }
     // 调用一次接口判断链接是否正确
     let logUrl = "https://public-operation-hk4e.mihoyo.com/gacha_info/api/getGachaLog?"
-    /** 国际服 */
-    if (!["cn_gf01", "cn_qd01"].includes(param.region)) {
-      logUrl = "https://public-operation-hk4e-sg.hoyoverse.com/gacha_info/api/getGachaLog?"
-    }
-
     let logParam = new URLSearchParams({
       authkey_ver: 1,
       lang: "zh-cn", // 只支持简体中文
@@ -214,9 +223,6 @@ export default class GachaLog extends base {
     let GachaLog =  isLd ? 'getLdGachaLog' : 'getGachaLog'
     if (this.e.isSr) {
       logUrl = `https://public-operation-hkrpg.mihoyo.com/common/gacha_record/api/${GachaLog}?`
-      if (!["prod_gf_cn", "prod_qd_cn"].includes(param.region)) {
-        logUrl = `https://public-operation-hkrpg-sg.hoyoverse.com/common/gacha_record/api/${GachaLog}?`
-      }
       logParam = new URLSearchParams({
         authkey_ver: 1,
         lang: "zh-cn", // 只支持简体中文
@@ -323,7 +329,7 @@ export default class GachaLog extends base {
       const hasData = uid => /^\d+$/.test(uid) && types.some(type =>
         fs.statSync(this.path + uid + '/' + type + '.json', { throwIfNoEntry: false })?.isFile())
       const candidates = current ? [current] : fs.existsSync(this.path) ? fs.readdirSync(this.path) : []
-      const result = selectRecord(current, candidates.filter(hasData), game, '抽卡')
+      const result = selectRecord(current, candidates.filter(hasData), game)
       if (result.uid) {
         this.uid = result.uid
         return this.uid
@@ -353,22 +359,6 @@ export default class GachaLog extends base {
   }
 
   getServer() {
-    switch (String(this.uid).slice(0, -8)) {
-      case "1":
-      case "2":
-        return this.e.isSr ? "prod_gf_cn" : "cn_gf01" // 官服
-      case "5":
-        return this.e.isSr ? "prod_qd_cn" : "cn_qd01" // B服
-      case "6":
-        return this.e.isSr ? "prod_official_usa" : "os_usa" // 美服
-      case "7":
-        return this.e.isSr ? "prod_official_euro" : "os_euro" // 欧服
-      case "8":
-      case "18":
-        return this.e.isSr ? "prod_official_asia" : "os_asia" // 亚服
-      case "9":
-        return this.e.isSr ? "prod_official_cht" : "os_cht" // 港澳台服
-    }
-    return "cn_gf01"
+    return cnServer(this.uid, this.e.isSr ? 'sr' : 'gs')
   }
 }

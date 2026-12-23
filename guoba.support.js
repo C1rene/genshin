@@ -1,6 +1,20 @@
 import Cfg from './model/Cfg.js'
 import _ from 'lodash'
 
+const mysVersionLabels = {
+  mysAppVersion: '米游社 App 版本',
+  mysSdkVersion: '米游社 SDK 版本'
+}
+
+const dsSaltLabels = {
+  dsSaltBbs: '社区操作鉴权',
+  dsSaltGameSign: '游戏每日签到',
+  dsSaltQuery: '游戏数据查询',
+  dsSaltBbsSign: '社区板块签到'
+}
+
+const requiredLabels = { ...mysVersionLabels, ...dsSaltLabels }
+
 // 支持锅巴
 export function supportGuoba() {
   let groupList = Array.from(Bot.gl.values())
@@ -12,9 +26,9 @@ export function supportGuoba() {
     pluginInfo: {
       name: 'genshin',
       title: 'genshin',
-      author: '@kissnavel',
-      authorLink: 'https://github.com/kissnavel',
-      link: 'https://github.com/kissnavel/genshin',
+      author: '@C1rene',
+      authorLink: 'https://github.com/C1rene',
+      link: 'https://github.com/C1rene/genshin',
       isV3: true,
       isV2: false,
       description: '提供genshin插件体力、签到等部分功能的配置',
@@ -34,6 +48,16 @@ export function supportGuoba() {
           component: 'SOFT_GROUP_BEGIN',
           label: '插件设置'
         },
+        ...Object.entries(mysVersionLabels).map(([field, label]) => ({
+          field: 'config.' + field,
+          label,
+          component: 'Input',
+          required: true,
+          bottomHelpMessage: field === 'mysAppVersion'
+            ? '用于请求头、WebView UA 和设备注册。'
+            : '用于获取设备 FP 时的 packageVersion。',
+          componentProps: { placeholder: '请输入版本号，如 1.2.3', allowClear: false }
+        })),
         {
           field: 'config.priority',
           label: '插件优先级',
@@ -74,6 +98,12 @@ export function supportGuoba() {
         {
           component: 'SOFT_GROUP_BEGIN',
           label: 'api设置'
+        },
+        {
+          field: 'api.handleQueryVerification',
+          label: '处理查询验证',
+          bottomHelpMessage: '仅控制查询错误处理器。关闭时不由该处理器发起验证。',
+          component: 'Switch',
         },
         {
           field: 'api.type',
@@ -134,63 +164,16 @@ export function supportGuoba() {
         },
         {
           component: 'SOFT_GROUP_BEGIN',
-          label: 'GT-Manual设置'
+          label: 'DS Salt设置'
         },
-        {
-          field: 'api.startApi',
-          label: '开启或关闭手动api',
-          bottomHelpMessage: '使用他人的手动api或者不想使用手动请关闭',
-          component: 'Switch',
-        },
-        {
-          field: 'api.Host',
-          label: '手动ip',
-          bottomHelpMessage: '你的手动ip',
+        ...Object.entries(dsSaltLabels).map(([field, label]) => ({
+          field: 'config.' + field,
+          label,
           component: 'Input',
-          componentProps: {
-            placeholder: '例: 127.0.0.1',
-          },
-        },
-        {
-          field: 'api.Port',
-          label: '手动端口',
-          bottomHelpMessage: '你的手动端口',
-          component: 'InputNumber',
-          componentProps: {
-            min: 0,
-            placeholder: '例: 3000',
-          },
-        },
-        {
-          field: 'api.Address',
-          label: '手动地址',
-          bottomHelpMessage: '你的手动地址(反向代理需要，不使用反向代理请保持ip、端口一致)',
-          component: 'Input',
-          componentProps: {
-            placeholder: '例: http://127.0.0.1:3000',
-          },
-        },
-        {
-          field: 'api.verifyAddr',
-          label: '手动api',
-          bottomHelpMessage: '使用他人的手动api请修改(使用自己的手动api请保持ip、端口一致)',
-          component: 'Input',
-          componentProps: {
-            placeholder: '例: http://127.0.0.1:3000/GTest/register',
-          },
-        },
-        {
-          field: 'api.GtestType',
-          label: '类型',
-          bottomHelpMessage: '0:仅手动；1:仅自动；2:自动失败换手动',
-          component: 'InputNumber',
           required: true,
-          componentProps: {
-            min: 0,
-            max: 2,
-            placeholder: '请输入类型',
-          },
-        },
+          bottomHelpMessage: '保存时会去除全部空白。去除后须为 32 个字符，区分大小写。',
+          componentProps: { placeholder: '请输入 DS Salt', allowClear: false }
+        })),
         {
           component: 'SOFT_GROUP_BEGIN',
           label: '游戏签到设置'
@@ -278,22 +261,6 @@ export function supportGuoba() {
           componentProps: {
             min: 0,
             placeholder: '请输入次数',
-          },
-        },
-        {
-          field: 'config.ddos',
-          label: '米币签到DDos',
-          bottomHelpMessage: '开启后可加快米币自动签到速度，但不建议0-1点大量并发',
-          component: 'Switch',
-        },
-        {
-          field: 'config.ddostime',
-          label: '米币ddos限制',
-          bottomHelpMessage: '米币自动签到每15~30秒同时处理多少个账号',
-          component: 'InputNumber',
-          componentProps: {
-            min: 0,
-            placeholder: '请输入并发数',
           },
         },
         {
@@ -467,9 +434,15 @@ export function supportGuoba() {
           label: '签到权限设置'
         },
         {
+          field: 'white.notifyMaster',
+          label: '通知主人',
+          bottomHelpMessage: '开启后，游戏和米币自动签到都会私聊通知主人。关闭不影响群推送和手动签到回复。',
+          component: 'Switch',
+        },
+        {
           field: 'config.whiteGroup',
           label: '自动签到群和QQ白名单',
-          bottomHelpMessage: '自动签到时是否启用群名单与QQ名单规则；关闭时仅使用QQ白名单，但游戏签到黑名单仍然生效',
+          bottomHelpMessage: '关闭时按对应的 QQ 白名单筛选，名单为空时不限制 QQ。游戏群黑名单和米币 QQ 黑名单仍生效。',
           component: 'Switch',
         },
         {
@@ -517,12 +490,6 @@ export function supportGuoba() {
           }
         },
         {
-          field: 'white.notifyMaster',
-          label: '通知主人',
-          bottomHelpMessage: '开启后游戏自动签到只私聊通知主人列表中的第一位；关闭后不通知主人，群推送仍按下方配置执行',
-          component: 'Switch',
-        },
-        {
           field: 'white.signPush',
           label: '游戏自动签到推送',
           bottomHelpMessage: '游戏福利自动签到消息推送至群',
@@ -549,18 +516,9 @@ export function supportGuoba() {
       ],
       // 获取配置数据方法（用于前端填充显示数据）
       getConfigData() {
-        const white = { ...(Cfg.getConfig('white') || {}) }
-
-        // 老配置文件不会自动补入新字段；统一提供缺省值，避免 Guoba 隐藏未定义的表单项。
-        // 仅补齐缺失/格式异常的字段，不覆盖用户已经配置的名单和开关。
-        for (const field of ['QQ', 'bbsQQ', 'bbsQQBlack', 'gameGroup', 'bbsGroup', 'signPush', 'bbsPush']) {
-          if (!Array.isArray(white[field])) white[field] = []
-        }
-        if (typeof white.notifyMaster !== 'boolean') white.notifyMaster = true
-
         return {
           api: Cfg.getConfig('api'),
-          white,
+          white: Cfg.getConfig('white'),
           config: Cfg.getConfig('config'),
           banuid: Cfg.getConfig('banuid')
         }
@@ -570,14 +528,30 @@ export function supportGuoba() {
         const files = new Map()
         const dirty = new Set()
         try {
+          const apiFields = Cfg.getdef('api')
           for (const [key, value] of Object.entries(data)) {
             const [file, field] = key.split('.')
             if (!field || !['config', 'api', 'white', 'banuid'].includes(file)) continue
+            if (file === 'api' && !Object.hasOwn(apiFields, field)) continue
             if (!files.has(file)) files.set(file, Cfg.getConfig(file))
             const config = files.get(file)
             if (_.isEqual(config[field], value)) continue
             config[field] = value
             dirty.add(file)
+          }
+          // 面板可以只提交变动项。校验合并结果后再写入文件。
+          const config = files.get('config') ?? Cfg.getConfig('config')
+          for (const [field, label] of Object.entries(requiredLabels)) {
+            const value = String(config[field] ?? '').replace(/\s+/gu, '')
+            if (!value) return Result.error(label + '为必填项，不能为空')
+            if (Object.hasOwn(dsSaltLabels, field) && [...value].length !== 32) {
+              return Result.error(label + '的 DS Salt 去除空白后须为 32 个字符，当前为 ' + [...value].length + ' 个')
+            }
+            if (value !== config[field]) {
+              config[field] = value
+              files.set('config', config)
+              dirty.add('config')
+            }
           }
           for (const file of dirty) Cfg.setConfig(file, files.get(file))
         } catch {

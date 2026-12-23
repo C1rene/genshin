@@ -1,3 +1,4 @@
+import { isDomesticUid } from './serverType.js'
 /**
  * Bot实际User用户类
  * 主键QQ
@@ -25,54 +26,9 @@ export default class NoteUser extends BaseModel {
     return this._cacheThis()
   }
 
-  /**
-   * OLD Func {{
-   */
-
-  get uid () {
-    console.warn('NoteUser.uid 默认返回原神UID，可更改为 user.getUid(game)')
-    return this.getUid()
-  }
-
-  // 获取绑定CK的UID列表，如未绑定CK则返回空数组
-  get ckUids () {
-    console.warn('NoteUser.ckUids 默认返回原神UID，可更改为 user.getCkUidList(game)')
-    let uids = this.getCkUidList('gs')
-    return lodash.map(uids, (ds) => ds.uid)
-  }
-
-  /**
-   * 获取当前用户的所有ck
-   * @returns { {ltuid:{ckData, ck, uids}} }
-   */
-  get cks () {
-    console.warn('NoteUser.cks 即将废弃')
-    let game = 'gs'
-    let cks = {}
-    if (!this.hasCk) {
-      return cks
-    }
-    for (let ltuid in this.mysUsers) {
-      let mys = this.mysUsers[ltuid]
-      if (mys && mys.ltuid && mys.uid) {
-        cks[ltuid] = cks[ltuid] || {
-          ckData: mys.getCkInfo(game),
-          ck: mys.ck,
-          uids: mys.getUids(game)
-        }
-      }
-    }
-    return cks
-  }
-
-
-  /**
-   * End OLD Func }}
-   */
-
   // 当前用户是否具备CK
   get hasCk () {
-    return !lodash.isEmpty(this.mysUsers)
+    return Object.values(this.mysUsers || {}).some(mys => mys?.type === 'mys')
   }
 
   /**
@@ -95,7 +51,10 @@ export default class NoteUser extends BaseModel {
         e.originalUserId = e.originalUserId || e.user_id
       }
       let user = await NoteUser.create(id)
-      e.user = user
+      // 同一账号再次查询时保留 Runtime 的代理，让 uid 等属性继续按当前游戏取值。
+      if (!e.runtime || !(e.user instanceof NoteUser) || e.user.qq !== user.qq) {
+        e.user = user
+      }
       return user
     }
 
@@ -154,10 +113,10 @@ export default class NoteUser extends BaseModel {
     let uidMap = {}
     let uidList = []
     lodash.forEach(this.mysUsers, (mys) => {
-      if (!mys) {
+      if (mys?.type !== 'mys') {
         return
       }
-      lodash.forEach(mys.uids[game] || [], (uid) => {
+      lodash.forEach(mys.getUids(game), (uid) => {
         uid = uid + ''
         if (uid && !uidMap[uid]) {
           uidMap[uid] = mys.getUidData(uid, game)
@@ -168,7 +127,7 @@ export default class NoteUser extends BaseModel {
     if (type === 'all') {
       let gameDs = this.getGameDs(game)
       lodash.forEach(gameDs.data, (ds) => {
-        if (ds.uid && !uidMap[ds.uid]) {
+        if (ds.uid && isDomesticUid(ds.uid, game) && !uidMap[ds.uid]) {
           uidMap[ds.uid] = ds
           uidList.push(ds)
         }
@@ -217,6 +176,7 @@ export default class NoteUser extends BaseModel {
     game = this.gameKey(game)
     // todo 刷新uid
     let ds = this.getGameDs(game)
+    if (ds.uid && !isDomesticUid(ds.uid, game)) return this.getUidList(game)[0]?.uid || ''
     if (!ds.uid) {
       this.setMainUid('', game)
     }
@@ -244,6 +204,7 @@ export default class NoteUser extends BaseModel {
   // 添加UID
   addRegUid (uid, game = 'gs', save = true) {
     game = this.gameKey(game)
+    if (!isDomesticUid(uid, game)) return false
     uid = uid + ''
     let gameDs = this.getGameDs(game)
     gameDs.data[uid] = { uid, type: 'reg' }
@@ -286,6 +247,7 @@ export default class NoteUser extends BaseModel {
    * @param game
    */
   autoRegUid (uid = '', game = 'gs') {
+    if (!isDomesticUid(uid, this.gameKey(game))) return false
     if (this.getUid(game)) {
       return uid
     }
@@ -301,6 +263,7 @@ export default class NoteUser extends BaseModel {
       let uids = this.getUidList(game)
       uid = (uids?.[uid] || uids?.[0])?.uid || ''
     }
+    if (!isDomesticUid(uid, game)) return false
     if (!uid) {
       return false
     }
@@ -326,12 +289,6 @@ export default class NoteUser extends BaseModel {
     await this.save()
     // 重新绑定任意来源的同一 ltuid 时，解绑快照失效；原始 ltuid 记录仍是唯一数据源。
     await VerificationStats.onQQBind(this.qq, mysUser.ltuid)
-  }
-
-  // 删除当前用户绑定CK
-  async delCk (ltuid = '') {
-    console.warn('delCk即将废弃')
-    return await this.delMysUser(ltuid)
   }
 
   async delMysUser (mysUser = '') {
@@ -362,54 +319,5 @@ export default class NoteUser extends BaseModel {
     await VerificationStats.onQQUnbind(this.qq, ltuid)
     if (!otherCkBound) await mys.del()
     return true
-  }
-
-  async eachMysUser (fn) {
-    await Data.forEach(this.mysUsers, async (mys, ltuid) => {
-      if (!mys) {
-        return true
-      }
-      return fn(mys, ltuid)
-    })
-  }
-
-  async eachAllMysUser (fn) {
-    return MysUser.forEach(fn)
-  }
-
-  /**
-   * 检查当前用户绑定的CK状态
-   */
-  async checkCk () {
-    // TODO:待完善文案
-    let cks = this.cks
-    let ret = []
-    for (let ltuid in cks) {
-      let ck = cks[ltuid].ck
-      if (!ltuid || !ck) {
-        continue
-      }
-      let checkRet = await MysUser.checkCkStatus(ck)
-      // TODO: 若checkRet中返回了不同的uid，进行CK保存更新
-      // 失效
-      let mysUser = await MysUser.create(ck)
-      if (mysUser) {
-        let status = checkRet.status
-        if (status === 0 || status === 1) {
-          // status为1时无法查询天赋，但仍可查询角色，保留CK
-          await mysUser.initCache()
-        } else if (status === 2) {
-          // status为2时仍能查询体力，保留 CK 数据及所有 QQ 绑定，不删除共享账号记录。
-        } else if (status === 3) {
-          // status为3时CK完全失效，用户删除此CK
-          await this.delCk(ltuid)
-        }
-      }
-      ret.push({
-        ltuid,
-        ...checkRet
-      })
-    }
-    return ret
   }
 }

@@ -1,34 +1,19 @@
+import { isDomesticUid } from './mys/serverType.js'
 import base from './base.js'
-import gsCfg from './gsCfg.js'
 import lodash from 'lodash'
-import fs from 'node:fs'
-import common from '../../../lib/common/common.js'
 import MysInfo from './mys/mysInfo.js'
 import NoteUser from './mys/NoteUser.js'
 import MysUser from './mys/MysUser.js'
-import { promisify } from 'node:util'
-import YAML from 'yaml'
 import { Data } from '#miao'
 import { Player } from '#miao.models'
-import { UserGameDB, sequelize } from './db/index.js'
 
 export default class User extends base {
   constructor(e) {
     super(e)
     this.model = 'bingCk'
-    /** 绑定的uid */
-    this.uidKey = `Yz:genshin:mys:qq-uid:${this.userId}`
-
-    /** 多角色uid */
-    this.allUid = []
-    if (this.e.isSr) {
-      /** 绑定的uid */
-      this.uidKey = `Yz:srJson:mys:qq-uid:${this.userId}`
-    }
   }
 
-  // 获取当前user实例
-  /** 解析 Cookie：兼容旧字段名，但只将 v2 Token 值映射为严格 v2 字段 */
+  /** 读取当前扫码登录及刷新流程使用的 v2 Cookie。 */
   static parseV2Ck(ck = '') {
     const param = {}
     String(ck || '').replace(/#|'|"/g, '').replace(/^\s*cookie\s*:\s*/i, '').split(';').forEach((item) => {
@@ -37,15 +22,10 @@ export default class User extends base {
       if (index > -1) param[value.slice(0, index).trim()] = value.slice(index + 1).trim()
     })
 
-    const ltokenV2 = param.ltoken_v2 || (/^v2_/i.test(param.ltoken || '') ? param.ltoken : '')
-    const cookieTokenV2 = param.cookie_token_v2 || (/^v2_/i.test(param.cookie_token || '') ? param.cookie_token : '')
-    const ltuidV2 = [
-      param.ltuid_v2,
-      param.account_id_v2,
-      param.ltuid,
-      param.account_id
-    ].find(value => /^\d{4,10}$/.test(String(value || ''))) || ''
-    const midV2 = param.account_mid_v2 || param.ltmid_v2 || param.account_mid || param.ltmid || param.mid || ''
+    const ltokenV2 = param.ltoken_v2 || ''
+    const cookieTokenV2 = param.cookie_token_v2 || ''
+    const ltuidV2 = [param.ltuid_v2, param.account_id_v2].find(value => /^\d{4,10}$/.test(value || '')) || ''
+    const midV2 = param.account_mid_v2 || param.ltmid_v2 || ''
 
     return { param, ltokenV2, cookieTokenV2, ltuidV2: String(ltuidV2), midV2: String(midV2) }
   }
@@ -61,45 +41,36 @@ export default class User extends base {
     return await NoteUser.create(this.e)
   }
 
-  async resetCk() {
-    let user = await this.user()
-    await user.initCache()
-  }
-
-  /** 绑定ck */
+  /** 供扫码登录及已绑定账号的刷新流程保存 CK。 */
   async bing() {
     let user = await this.user()
-    let set = gsCfg.getConfig('mys', 'set')
-
-    if (this.ck && !this.e.ck) {
-      this.e.ck = this.ck
-    }
     if (!this.e.ck) {
-      if (!this.e.AutoupCookie) await this.e.reply(`请【私聊】发送米游社Cookie，获取教程：\n${set.cookieDoc}`)
+      if (!this.e.AutoupCookie) await this.e.reply('请发送【#扫码登录】绑定账号')
       return false
     }
 
     const { param, ltokenV2, cookieTokenV2, midV2, ltuidV2 } = User.parseV2Ck(this.e.ck)
 
     if (!ltokenV2 || !cookieTokenV2 || !midV2 || !ltuidV2) {
-      if (!this.e.AutoupCookie) await this.e.reply('发送Cookie不完整或不是有效的v2 Cookie\n旧字段名仅在Token值本身为v2格式时兼容，请重新登录获取完整Cookie')
+      if (!this.e.AutoupCookie) await this.e.reply('登录信息不完整，请重新【#扫码登录】')
       return false
     }
 
     // TODO：独立的mys数据，不走缓存ltuid
     let mys = await MysUser.create(ltuidV2)
     if (!mys) {
-      if (!this.e.AutoupCookie) await this.e.reply('发送Cookie不完整或数据错误')
+      if (!this.e.AutoupCookie) await this.e.reply('登录信息有误，请重新【#扫码登录】')
       return false
     }
 
+    if (mys.type !== 'mys') {
+      if (!this.e.AutoupCookie) await this.e.reply('仅支持国服账号')
+      return false
+    }
     let data = {}
     data.ck = User.buildV2Ck({ ltuid: ltuidV2, ltoken: ltokenV2, cookieToken: cookieTokenV2, mid: midV2, mi18nLang: param.mi18nLang })
     /** 拼接ck */
     data.ltuid = ltuidV2
-
-    /** 米游币签到字段 */
-    data.login_ticket = param.login_ticket ?? ''
 
     mys.setCkData(data)
 
@@ -125,12 +96,11 @@ export default class User extends base {
     if (!this.e.deviceSessionId) {
       try {
         const { default: DeviceManager } = await import('./device/DeviceManager.js')
-        const isOs = mys.type === 'hoyolab'
         const roleUid = mys.uids?.gs?.[0] || mys.uids?.sr?.[0] || mys.uids?.zzz?.[0] || ltuidV2
         await DeviceManager.getForAccount(String(ltuidV2), data.ck, {
           game: 'bbs', uid: roleUid,
-          server: isOs ? 'os_usa' : 'cn_gf01',
-          biz: isOs ? 'hk4e_global' : 'hk4e_cn', isOs
+          server: 'cn_gf01',
+          biz: 'hk4e_cn'
         })
       } catch (error) {
         logger.warn(`[DeviceManager][ltuid:${ltuidV2}] CK 已保存，但设备档案初始化失败：${error.message}`)
@@ -182,6 +152,7 @@ export default class User extends base {
     let uid = this.e.msg.match(this.e.game == 'pet' ? pet : this.e.game == 'hna' ? hna : this.e.game == 'bh2' ? bh2 : this.e.game == 'bh3' ? bh3 : this.e.game == 'wd' ? wd : this.e.game == 'zzz' ? zzz : /(18|[1-9])[0-9]{8}/g)
     if (!uid) return
     uid = uid[0]
+    if (!isDomesticUid(uid, this.e.game || 'gs')) return this.e.reply('仅支持国服 UID')
     let user = await this.user()
     await user.addRegUid(uid, this.e)
     return await this.showUid()
@@ -205,31 +176,6 @@ export default class User extends base {
     }
     await user.delRegUid(uidObj.uid, game)
     return await this.showUid()
-  }
-
-  /** #uid */
-  async showUid_bak() {
-    let user = await this.user()
-    let msg = []
-    let typeMap = { ck: 'CK Uid', reg: '绑定 Uid' }
-    lodash.forEach({ gs: '原神 (#uid)', sr: '星穹铁道 (*uid)' }, (gameName, game) => {
-      let uidList = user.getUidList(game)
-      let currUid = user.getUid(game)
-      msg.push(`【${gameName}】`)
-      if (uidList.length === 0) {
-        msg.push(`暂无，通过${game === 'gs' ? '#' : '*'}绑定123456789来绑定UID`)
-        return true
-      }
-      lodash.forEach(uidList, (ds, idx) => {
-        let tmp = `${++idx}: ${ds.uid} (${typeMap[ds.type]})`
-        if (currUid * 1 === ds.uid * 1) {
-          tmp += ' ☑'
-        }
-        msg.push(tmp)
-      })
-    })
-    msg.unshift('通过【#uid+序号】来切换uid，【#删除uid+序号】删除uid')
-    await this.e.reply(msg.join('\n'))
   }
 
   /** #uid */
@@ -286,7 +232,7 @@ export default class User extends base {
     ], [
       { text: '七圣', callback: '#七圣召唤查询牌组' },
       { text: '抽卡', callback: '#抽卡记录' },
-      { text: '充值', callback: '#充值记录' }
+      { text: '充值', callback: `${this.e.game === 'sr' ? '*' : this.e.game === 'zzz' ? '%' : '#'}充值记录` }
     ])])
   }
 
@@ -306,189 +252,20 @@ export default class User extends base {
     return await this.showUid()
   }
 
-  /** 加载V2ck */
-  async loadOldDataV2() {
-    let file = [
-      './data/MysCookie/NoteCookie.json',
-      './data/NoteCookie/NoteCookie.json',
-      './data/NoteCookie.json'
-    ]
-    let json = file.find(v => fs.existsSync(v))
-    if (!json) return
-
-    let list = JSON.parse(fs.readFileSync(json, 'utf8'))
-    let arr = {}
-
-    logger.mark(logger.green('加载用户ck...'))
-
-    lodash.forEach(list, (ck, qq) => {
-      if (ck.qq) qq = ck.qq
-
-      let isMain = false
-      if (!arr[qq]) {
-        arr[qq] = {}
-        isMain = true
+  /** 仅为还未选择原神 UID 的用户应用抽卡链接留下的关联。 */
+  async restoreGachaUids() {
+    const prefix = 'Yz:genshin:mys:qq-uid:'
+    for (const key of await redis.keys(prefix + '*')) {
+      const qq = key.slice(prefix.length)
+      if (!/^\d{5,12}$/.test(qq)) continue
+      const uid = await redis.get(key)
+      if (!uid || !isDomesticUid(uid, 'gs')) continue
+      const user = await NoteUser.create(qq)
+      if (!user.getUid('gs')) {
+        user.addRegUid(uid, 'gs', false)
+        await user.save()
       }
-
-      let param = {}
-      ck.cookie.split(';').forEach((v) => {
-        let tmp = lodash.trim(v)
-        let index = tmp.indexOf('=')
-        if (index > -1) {
-          param[tmp.slice(0, index)] = tmp.slice(index + 1)
-        }
-      })
-
-      let ltuid = param.ltuid_v2 || param.account_id_v2
-
-      if (!param.ltoken_v2 || !param.cookie_token_v2 || !ltuid) return
-
-      arr[qq][String(ck.uid)] = {
-        uid: ck.uid,
-        qq,
-        ck: ck.cookie,
-        ltuid,
-        isMain
-      }
-    })
-
-    let count = await this.loadOldData(arr)
-    if (count > 0) {
-      logger.mark(logger.green(`DB导入V2用户ck${count}个`))
-    }
-    fs.unlinkSync(json)
-  }
-
-  /** 加载V3ck */
-  async loadOldDataV3() {
-    let dir = './data/MysCookie/'
-    if (!fs.existsSync(dir)) {
-      return false
-    }
-    Data.createDir('./temp/MysCookieBak')
-    let files = fs.readdirSync(dir).filter(file => file.endsWith('.yaml'))
-    const readFile = promisify(fs.readFile)
-    let promises = []
-    if (files.length === 0) {
-      fs.rmdirSync('./data/MysCookie/')
-      return
-    }
-    files.forEach((v) => promises.push(readFile(`${dir}${v}`, 'utf8')))
-    const res = await Promise.all(promises)
-    let ret = {}
-    for (let v of res) {
-      v = YAML.parse(v)
-      let qq
-      for (let k in v) {
-        qq = qq || v[k]?.qq
-      }
-      if (qq) {
-        ret[qq] = v
-      }
-    }
-    let count = await this.loadOldData(ret)
-    if (count > 0) {
-      logger.mark(logger.green(`DB导入V3用户ck${count}个`))
-    }
-  }
-
-  async loadOldUid() {
-    // 从DB中导入
-    await sequelize.query('delete from UserGames where userId is null or data is null', {})
-    let games = await UserGameDB.findAll()
-    let count = 0
-    await Data.forEach(games, async (game) => {
-      if (!game.userId) {
-        game.destroy()
-        return true
-      }
-      count++
-      let user = await NoteUser.create(game.userId)
-      if (game.userId && game.data) {
-        lodash.forEach(game.data, (ds) => {
-          let { uid } = ds
-          user.addRegUid(uid, game.game, false)
-        })
-      }
-      if (game.uid) {
-        user.setMainUid(game.uid, game.game, false)
-      }
-      await user.save()
-      await game.destroy()
-    })
-
-    // 从Redis中导入
-    let keys = await redis.keys('Yz:genshin:mys:qq-uid:*')
-    for (let key of keys) {
-      let uid = await redis.get(key)
-      let qqRet = /Yz:genshin:mys:qq-uid:(\d{5,12})/.exec(key)
-      if (qqRet?.[1] && uid) {
-        let user = await NoteUser.create(qqRet[1])
-        if (!user.getUid('gs')) {
-          user.addRegUid(uid, 'gs')
-        }
-      }
-      redis.del(key)
-    }
-    await sequelize.query('delete from Users where (ltuids is null or ltuids=\'\') and games is null', {})
-    console.log('load Uid Data Done...')
-  }
-
-  async loadOldData(data) {
-    let count = 0
-    if (!lodash.isPlainObject(data)) {
-      return
-    }
-    for (let u in data) {
-      let ltuids = {}
-      let v = data[u]
-      let qq
-      for (let k in v) {
-        let data = v[k]
-        qq = qq || data?.qq
-        let { uid, ck, ltuid, region_name: region, device_id: device } = data
-        ltuids[ltuid] = ltuids[ltuid] || {
-          ck,
-          device,
-          ltuid,
-          uids: {},
-          type: /America Server|Europe Server|Asia Server/.test(region) ? 'hoyolab' : 'mys'
-        }
-        let tmp = ltuids[ltuid]
-        let game = region === '星穹列车' ? 'sr' : 'gs'
-        tmp.uids[game] = tmp.uids[game] || []
-        let gameUids = tmp.uids[game]
-        if (!gameUids.includes(uid + '')) {
-          gameUids.push(uid + '')
-        }
-      }
-      if (!qq) {
-        continue
-      }
-      let user = await NoteUser.create(qq)
-      for (let ltuid in ltuids) {
-        let data = ltuids[ltuid]
-        let mys = await MysUser.create(data.ltuid)
-        if (mys) {
-          mys.setCkData(data)
-          await mys.save()
-          user.addMysUser(mys)
-        }
-      }
-      await user.save()
-      if (fs.existsSync(`./data/MysCookie/${qq}.yaml`)) {
-        try {
-          let src = `./data/MysCookie/${qq}.yaml`
-          let dest = `./temp/MysCookieBak/${qq}.yaml`
-          await fs.promises.unlink(dest).catch((_) => {
-          })
-          await fs.promises.copyFile(src, dest)
-          await fs.promises.unlink(src)
-        } catch (err) {
-          console.log(err)
-        }
-      }
-      count++
+      await redis.del(key)
     }
   }
 
@@ -497,7 +274,7 @@ export default class User extends base {
     let user = await this.user()
     if (!user.hasCk) {
       this.e.reply(['当前尚未绑定Cookie', segment.button([
-        { text: '帮助', input: '#Cookie帮助' }
+        { text: '扫码登录', input: '#扫码登录' }
       ])])
     }
     let mys = user.getMysUser(this.e)
@@ -505,42 +282,6 @@ export default class User extends base {
       await this.e.reply(`当前绑定Cookie\nuid：${mys.getUid(this.e)}`)
       await this.e.reply(mys.ck)
     }
-  }
-
-  async checkCkStatus() {
-    let user = await this.user()
-    if (!user.hasCk) {
-      await this.e.reply(`\n未绑定CK，当前绑定uid：${user.uid || '无'}`, false, { at: true })
-      return true
-    }
-    let uid = user.uid * 1
-    let uids = user.ckUids
-
-    let checkRet = await user.checkCk()
-    let cks = []
-    lodash.forEach(checkRet, (ds, idx) => {
-      let tmp = [`\n#${idx + 1}: [CK:${ds.ltuid}] - 【${ds.status === 0 ? '正常' : '失效'}】`]
-      if (ds.uids && ds.uids.length > 0) {
-        let dsUids = []
-        lodash.forEach(ds.uids, (u) => {
-          dsUids.push(u * 1 === uid ? `☑${u}` : u)
-        })
-        tmp.push(`绑定UID: [ ${dsUids.join(', ')} ]`)
-      }
-      if (ds.status !== 0) {
-        tmp.push(ds.msg)
-      }
-      cks.push(tmp.join('\n'))
-    })
-    if (uids.length > 1) {
-      cks.push(`当前生效uid：${uid}\n通过【#uid】命令可查看并切换UID`)
-    }
-
-    await this.e.reply([cks.join('\n----\n'), segment.button([
-      { text: '绑定UID', input: '#绑定uid' },
-      { text: '切换UID', input: '#uid' },
-      { text: '删除UID', input: '#删除uid' }
-    ])], false, { at: true })
   }
 
   async userAdmin() {

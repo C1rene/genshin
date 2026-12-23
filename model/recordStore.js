@@ -1,3 +1,4 @@
+import { isDomesticUid } from './mys/serverType.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -30,11 +31,12 @@ export async function selectedUid(user, game) {
   return String(uid || '').trim()
 }
 
-export function selectRecord(current, uids, game, kind) {
+export function selectRecord(current, uids, game) {
+  if (current && !isDomesticUid(current, game)) return { message: '仅支持国服角色记录' }
+  uids = uids.filter(uid => isDomesticUid(uid, game))
   const cmd = game === 'sr' ? '*' : '#'
   if (current && uids.includes(current)) return { uid: current }
   if (!current && uids.length === 1) return { uid: uids[0] }
   if (!current && uids.length > 1) return { message: '有多个角色，请用【' + cmd + 'uid】选择角色后重试' }
-  const action = kind === '充值' ? '刷新充值记录' : '更新抽卡记录'
-  return { message: (current ? '当前角色' : '') + '暂无' + kind + '记录，请先发送【' + cmd + action + '】' }
+  return { message: (current ? '当前角色' : '') + '暂无抽卡记录，请先发送【' + cmd + '更新抽卡记录】' }
 }

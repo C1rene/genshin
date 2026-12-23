@@ -1,6 +1,5 @@
 import fs from 'node:fs'
 import Cfg from './model/Cfg.js'
-import Handler from './model/Handler.js'
 import { fileURLToPath } from 'url'
 import { dirname, join } from 'node:path'
 
@@ -21,31 +20,12 @@ for (let item of [...file])
 
 fs.cpSync(`${Cfg.defile}/mys.json`, `${Cfg.file}/mys.json`, { overwrite: true })
 try {
-  for (let type of ['white', 'banuid', 'api', 'equip', 'command', 'lable', 'config']) {
-    let isNew = true
-    let data = Cfg.getConfig(type)
-    let defdata = Cfg.getdef(type)
-
-    if (['equip', 'command', 'lable'].includes(type)) {
-      for (let i in defdata) {
-        if (!(i in data)) {
-          isNew = false
-        } else if ((i in data) && (data[i] !== defdata[i])) {
-          isNew = false
-        }
-      }
-      if (!isNew) Cfg.setConfig(type, defdata)
-    } else {
-      for (let i in defdata)
-        if (!(i in data)) isNew = false
-
-      if (!isNew) {
-        for (let i in defdata)
-          if (i in data)
-            defdata[i] = data[i]
-
-        Cfg.setConfig(type, defdata)
-      }
+  // 仅同步内置模板，已有的用户配置原样保留。
+  for (const type of ['equip', 'command', 'lable']) {
+    const data = Cfg.getConfig(type)
+    const defaults = Cfg.getdef(type)
+    if (Object.keys(defaults).some(key => !(key in data) || data[key] !== defaults[key])) {
+      Cfg.setConfig(type, defaults)
     }
   }
   logger.info('[genshin]配置文件更新完成')
@@ -69,10 +49,7 @@ if (!fs.existsSync(genshinPluginDir)) {
   logger.info('index.js 文件已创建')
 }
 
-Cfg.startGT()
 logger.info('*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*')
-// 暂时仍保留全局的Gtest以兼容老版本调用，待Handler普及后删除
-global.Gtest = new Handler()
 
 const files = fs.readdirSync('./plugins/genshin/apps').filter(file => file.endsWith('.js'))
 

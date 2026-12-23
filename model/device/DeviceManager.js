@@ -1,11 +1,17 @@
 import crypto from 'node:crypto'
 import fetch from 'node-fetch'
+import { isDomesticContext } from '../mys/serverType.js'
+
+// 仅允许使用国服设备档案。
+function canUseDevice(data = {}) {
+  return isDomesticContext(data.server, data.biz) &&
+    (!data.profile?.packageName || data.profile.packageName === 'com.mihoyo.hyperion')
+}
 
 const SESSION_TTL = 15 * 60
 // Device FP 每 7 天自动刷新；Date.now() 与 fpUpdatedAt 均使用毫秒。
 const FP_REFRESH_INTERVAL = 7 * 24 * 60 * 60 * 1000
 const ACCOUNT_PREFIX = 'genshin:device'
-const LEGACY_PREFIX = 'genshin:device_fp'
 const UNIQUE_PREFIX = 'genshin:device:unique'
 const LOCK_PREFIX = 'genshin:device:lock'
 
@@ -54,7 +60,6 @@ const decimal = (min, max, places = 6) => (min + Math.random() * (max - min)).to
 const accountKey = (ltuid) => `${ACCOUNT_PREFIX}:${ltuid}:profile`
 const sessionKey = (sessionId) => `${ACCOUNT_PREFIX}:session:${sessionId}`
 const uniqueKey = (kind, value) => `${UNIQUE_PREFIX}:${kind}:${value}`
-const passportScanKey = (sessionId) => `${ACCOUNT_PREFIX}:passport-scan:${sessionId}`
 
 function parseJson(value) {
   if (!value) return null
@@ -127,7 +132,6 @@ function toApiData(profile) {
     adid: profile.adid,
     appSetId: profile.appSetId,
     bbsDeviceId: profile.bbsDeviceId,
-    hoyolabDeviceId: profile.bbsDeviceId,
     seedId: profile.seedId,
     fpDeviceId: profile.fpDeviceId,
     seedFp: profile.seedFp,
@@ -161,7 +165,7 @@ function toApiData(profile) {
 export default class DeviceManager {
   static async getLtuid(value = '', allowUid = false) {
     const text = String(value || '')
-    const match = text.match(/(?:^|[;\s&])(?:ltuid_v2|account_id_v2|ltuid|account_id|stuid)=(\d+)/)
+    const match = text.match(/(?:^|[;\s&])(?:ltuid_v2|account_id_v2|stuid)=(\d+)/)
     if (match?.[1]) return match[1]
     if (allowUid) {
       const uidMatch = text.match(/(?:^|[;\s&])uid=(\d+)/)
@@ -187,14 +191,6 @@ export default class DeviceManager {
       ['vaid', profile.vaid], ['adid', profile.adid], ['appSetId', profile.appSetId],
       ['bbsDeviceId', profile.bbsDeviceId], ['seedId', profile.seedId], ['seedFp', profile.seedFp], ['fpDeviceId', profile.fpDeviceId], ['deviceFp', profile.deviceFp]
     ]
-  }
-
-  // Migrate profiles created by the first refactor, which mistakenly used byte
-  // counts where the upstream payload expects character counts (16/13/19).
-  static needsFpSeedMigration(profile = {}) {
-    return String(profile.fpDeviceId || '').length !== 16
-      || String(profile.seedFp || '').length !== 13
-      || String(profile.registrationId || '').length !== 19
   }
 
   static async reserveProfile(profile, owner) {
@@ -224,11 +220,12 @@ export default class DeviceManager {
   }
 
   static async requestDeviceFp(profile, options = {}) {
+    if (!canUseDevice(options)) throw new Error('仅支持国服设备')
     const { default: MysApi } = await import('../mys/mysApi.js')
     // Pet 使用通用 BBS Device FP 接口，但设备档案仍以 pet 的 server/biz 和 ltuid 作为上下文。
     const game = ['gs', 'sr', 'zzz', 'bh3', 'bh2', 'wd', 'bbs'].includes(options.game) ? options.game : 'bbs'
-    const server = options.server || (options.isOs ? 'os_usa' : 'cn_gf01')
-    const biz = options.biz || (options.isOs ? 'hk4e_global' : 'hk4e_cn')
+    const server = options.server || 'cn_gf01'
+    const biz = options.biz || 'hk4e_cn'
     const uid = String(options.uid || options.ltuid || '100000001')
     const api = new MysApi(uid, options.cookie || '', {
       game,
@@ -255,7 +252,6 @@ export default class DeviceManager {
     let lastError
     for (let attempt = 0; attempt < 8; attempt++) {
       const profile = makeProfile(attempt === 0 ? preferredDeviceId : '')
-      profile.packageName = options.isOs ? 'com.mihoyo.hoyolab' : 'com.mihoyo.hyperion'
       if (!await this.reserveProfile(profile, owner)) continue
       try {
         profile.deviceFp = await this.requestDeviceFp(profile, options)
@@ -295,11 +291,6 @@ export default class DeviceManager {
 
   static async writeAccount(ltuid, record) {
     await redis.set(accountKey(ltuid), JSON.stringify(record))
-    // 旧 Genshin FP 键仅作为兼容镜像，由 DeviceManager 单向维护。
-    await redis.set(`${LEGACY_PREFIX}:${ltuid}:fp`, record.deviceFp)
-    // 旧手动绑定入口已废弃，清除 Genshin 自身旧键中的残留覆盖项。
-    await redis.del(`${LEGACY_PREFIX}:${ltuid}:id`)
-    await redis.del(`${LEGACY_PREFIX}:${ltuid}:bind`)
   }
 
   static async saveMysUserDevice(ltuid, deviceId) {
@@ -320,8 +311,8 @@ export default class DeviceManager {
 
   static isCookieToken(cookie = '') {
     const value = String(cookie || '')
-    return /(?:^|[;\s&])(?:ltuid_v2|account_id_v2|ltuid|account_id)=\d+/.test(value)
-      && /(?:^|[;\s&])cookie_token(?:_v2)?=/.test(value)
+    return /(?:^|[;\s&])(?:ltuid_v2|account_id_v2)=\d+/.test(value)
+      && /(?:^|[;\s&])cookie_token_v2=/.test(value)
   }
 
   static async ensureRegistered(ltuid, cookie, record, options = {}) {
@@ -337,10 +328,12 @@ export default class DeviceManager {
   }
 
   static async getForAccount(ltuid, cookie = '', options = {}) {
+    if (!canUseDevice(options)) return null
     ltuid = String(ltuid || await this.getLtuid(cookie) || '').trim()
     if (!/^\d{4,12}$/.test(ltuid)) return null
     const record = await this.withAccountLock(ltuid, async () => {
       let record = await this.readAccount(ltuid)
+      if (record && !canUseDevice(record)) return null
       const owner = record?.reservationOwner || `ltuid:${ltuid}`
       if (record?.deviceId && record?.deviceFp && record?.profile) {
         record.profile.ltuid = String(ltuid)
@@ -348,16 +341,8 @@ export default class DeviceManager {
         record.profile.deviceFp = record.deviceFp
         const unique = await this.reserveProfile({ ...record.profile, deviceId: record.deviceId, deviceFp: record.deviceFp }, owner)
         if (unique) {
-          if (!record.fpUpdatedAt) {
-            record.fpUpdatedAt = record.updatedAt || record.createdAt || Date.now()
-            await this.writeAccount(ltuid, record)
-          }
           await this.saveMysUserDevice(ltuid, record.deviceId)
-          if (!this.needsFpSeedMigration(record.profile)) {
-            await this.ensureRegistered(ltuid, cookie, record, { server: record.server || options.server, biz: record.biz || options.biz, isOs: record.isOs || options.isOs, uid: options.uid || record.uid })
-          } else {
-            logger.warn(`[DeviceManager][ltuid:${ltuid}] 检测到旧版 getFp 种子字段长度不兼容，将在本次读取中迁移并重新申请 Device FP`)
-          }
+          await this.ensureRegistered(ltuid, cookie, record, { server: record.server || options.server, biz: record.biz || options.biz, uid: options.uid || record.uid })
           return record
         }
         logger.warn(`[DeviceManager][ltuid:${ltuid}] 发现重复设备标识，重新生成账号设备档案`)
@@ -368,23 +353,12 @@ export default class DeviceManager {
       const preferredDeviceId = mysUser?.device || ''
       const selectedGame = options.game || (mysUser?.uids?.gs?.[0] ? 'gs' : mysUser?.uids?.sr?.[0] ? 'sr' : mysUser?.uids?.zzz?.[0] ? 'zzz' : 'bbs')
       const selectedUid = options.uid || mysUser?.uids?.[selectedGame]?.[0] || ltuid
-      const isOs = options.isOs || mysUser?.type === 'hoyolab' || /(?:os_(?:usa|euro|asia|cht)|prod_(?:official_(?:us|usa|eu|eur|asia|cht|tw|hk|kr)|gf_(?:us|usa|eu|eur|jp|sg|asia|cht|tw|hk|kr))|global)/i.test(`${options.server || ''} ${options.biz || ''}`)
-      const server = isOs
-        ? (options.server && !/(?:cn_|_cn|prod_gf_cn)/i.test(options.server) ? options.server : 'os_usa')
-        : (options.server || 'cn_gf01')
-      const defaultBiz = {
-        gs: isOs ? 'hk4e_global' : 'hk4e_cn',
-        sr: isOs ? 'hkrpg_global' : 'hkrpg_cn',
-        zzz: isOs ? 'nap_global' : 'nap_cn',
-        bh3: isOs ? 'bh3_global' : 'bh3_cn',
-        bh2: isOs ? 'bh2_global' : 'bh2_cn',
-        wd: isOs ? 'wd_global' : 'wd_cn',
-        pet: isOs ? 'hyg_global' : 'hyg_cn',
-        bbs: isOs ? 'hk4e_global' : 'hk4e_cn'
-      }[selectedGame] || (isOs ? 'hk4e_global' : 'hk4e_cn')
-      const biz = isOs
-        ? (options.biz && !/_cn$/i.test(options.biz) ? options.biz : defaultBiz)
-        : (options.biz || defaultBiz)
+      if (mysUser && mysUser.type !== 'mys') return null
+      const server = options.server || 'cn_gf01'
+      const biz = options.biz || ({
+        gs: 'hk4e_cn', sr: 'hkrpg_cn', zzz: 'nap_cn', bh3: 'bh3_cn',
+        bh2: 'bh2_cn', wd: 'nxx_cn', pet: 'hyg_cn'
+      }[selectedGame] || 'hk4e_cn')
       const profile = await this.createUniqueProfile(`ltuid:${ltuid}`, {
         ...options,
         uid: selectedUid,
@@ -393,7 +367,6 @@ export default class DeviceManager {
         game: selectedGame,
         server,
         biz,
-        isOs
       }, preferredDeviceId)
       profile.ltuid = String(ltuid)
       record = {
@@ -406,11 +379,10 @@ export default class DeviceManager {
         createdAt: Date.now(),
         updatedAt: Date.now(),
         fpUpdatedAt: Date.now(),
-        server: server || (isOs ? 'os_usa' : 'cn_gf01'),
-        biz: biz || (isOs ? 'hk4e_global' : 'hk4e_cn'),
+        server,
+        biz,
         game: selectedGame,
         uid: selectedUid,
-        isOs,
         source: 'genshin-device-manager'
       }
       await this.writeAccount(ltuid, record)
@@ -418,98 +390,22 @@ export default class DeviceManager {
         mysUser.setCkData({ device: record.deviceId })
         await mysUser.save()
       }
-      await this.ensureRegistered(ltuid, cookie, record, { ...options, uid: selectedUid, game: selectedGame, server, biz, isOs })
+      await this.ensureRegistered(ltuid, cookie, record, { ...options, uid: selectedUid, game: selectedGame, server, biz })
       return record
     })
 
-    const needsSeedMigration = record && this.needsFpSeedMigration(record.profile)
-    const fpExpired = record && Date.now() - Number(record.fpUpdatedAt || record.createdAt || Date.now()) >= FP_REFRESH_INTERVAL
-    if (needsSeedMigration || fpExpired) {
+    if (record && Date.now() - Number(record.fpUpdatedAt) >= FP_REFRESH_INTERVAL) {
       try {
         return await this.refreshDeviceFp(ltuid, cookie, { ...options, force: true }) || record
       } catch (error) {
-        logger.warn(`[DeviceManager][ltuid:${ltuid}] ${needsSeedMigration ? '旧版设备指纹参数迁移' : 'Device FP 自动更新'}失败，继续使用当前档案：${error.message}`)
+        logger.warn(`[DeviceManager][ltuid:${ltuid}] Device FP 自动更新失败，继续使用当前档案：${error.message}`)
       }
     }
     return record
   }
 
-  static async getForCookie(uid, cookie, game = 'gs', biz = '', server = '') {
-    const ltuid = await this.getLtuid(cookie) || (game === 'bbs' ? String(uid || '') : '')
-    if (!ltuid) return null
-    return await this.getForAccount(ltuid, cookie, { uid, game, biz, server })
-  }
-
-
-  /**
-   * 为 authkey-plugin 的 Passport 二维码扫码阶段申请一次性设备身份。
-   *
-   * 临时 Device ID 由 Genshin DeviceManager 生成并通过现有 unique-key
-   * 命名空间做短期全局唯一预留；设备名称、型号、Android 版本等沿用
-   * 当前 ltuid 的正式设备档案，不会覆盖或修改该账号的长期设备信息。
-   */
-  static async createPassportScanIdentity(baseProfile = {}, ttlSeconds = 15 * 60) {
-    const ttl = Math.max(60, Math.min(60 * 60, Number(ttlSeconds) || 15 * 60))
-    const sessionId = `passport-${uuid()}`
-    const owner = `passport-scan:${sessionId}`
-    const key = passportScanKey(sessionId)
-
-    for (let attempt = 0; attempt < 8; attempt++) {
-      const deviceId = hex(16)
-      const unique = uniqueKey('deviceId', deviceId)
-      const reserved = await redis.set(unique, owner, { NX: true, EX: ttl })
-      if (reserved !== 'OK' && reserved !== true && reserved !== 1) continue
-
-      const record = {
-        sessionId,
-        deviceId,
-        owner,
-        createdAt: Date.now(),
-        expiresAt: Date.now() + ttl * 1000
-      }
-      try {
-        await redis.set(key, JSON.stringify(record), { EX: ttl })
-        return {
-          ...record,
-          deviceName: String(baseProfile.deviceName || ''),
-          deviceModel: String(baseProfile.deviceModel || ''),
-          androidVersion: String(baseProfile.androidVersion || ''),
-          sdkVersion: String(baseProfile.sdkVersion || ''),
-          brand: String(baseProfile.brand || '')
-        }
-      } catch (error) {
-        if (String(await redis.get(unique) || '') === owner) await redis.del(unique)
-        throw error
-      }
-    }
-    throw new Error('Genshin DeviceManager 无法分配唯一的 Passport 临时 Device ID')
-  }
-
-  /**
-   * 释放 Passport 临时 Device ID 的唯一性预留。
-   */
-  static async releasePassportScanIdentity(identity = {}) {
-    const sessionId = typeof identity === 'string'
-      ? String(identity)
-      : String(identity?.sessionId || '')
-    if (!sessionId) return false
-
-    const key = passportScanKey(sessionId)
-    const record = parseJson(await redis.get(key))
-    if (!record?.deviceId || !record?.owner) {
-      await redis.del(key)
-      return false
-    }
-
-    const unique = uniqueKey('deviceId', record.deviceId)
-    if (String(await redis.get(unique) || '') === String(record.owner)) {
-      await redis.del(unique)
-    }
-    await redis.del(key)
-    return true
-  }
-
   static async createLoginSession(sessionId = '', options = {}) {
+    if (!canUseDevice(options)) throw new Error('仅支持国服设备')
     sessionId = String(sessionId || uuid())
     const key = sessionKey(sessionId)
     const existing = parseJson(await redis.get(key))
@@ -521,7 +417,6 @@ export default class DeviceManager {
       biz: options.biz || 'hk4e_cn',
       uid: options.uid || '100000001',
       cookie: '',
-      isOs: Boolean(options.isOs)
     })
     const record = {
       version: 1,
@@ -536,7 +431,6 @@ export default class DeviceManager {
       biz: options.biz || 'hk4e_cn',
       game: options.game || 'bbs',
       uid: options.uid || '100000001',
-      isOs: Boolean(options.isOs)
     }
     await redis.set(key, JSON.stringify(record), { EX: SESSION_TTL })
     return record
@@ -554,6 +448,7 @@ export default class DeviceManager {
     if (!sessionId || !/^\d{4,12}$/.test(ltuid)) throw new Error('登录会话或 ltuid 无效，无法归档设备档案')
     const session = await this.getLoginSession(sessionId)
     if (!session) throw new Error('临时设备登录会话不存在或已过期')
+    if (!canUseDevice(session) || !canUseDevice(options)) throw new Error('仅支持国服设备')
     return await this.withAccountLock(ltuid, async () => {
       if (!await this.getLoginSession(sessionId)) throw new Error('临时设备登录会话已被其他流程完成或过期')
       const promotedProfile = { ...session.profile, deviceId: session.deviceId, deviceFp: session.deviceFp }
@@ -578,7 +473,6 @@ export default class DeviceManager {
         biz: options.biz || session.biz || 'hk4e_cn',
         game: session.game || options.game || 'bbs',
         uid: options.uid || session.uid || ltuid,
-        isOs: Boolean(options.isOs ?? session.isOs),
         source: 'passport-login-session'
       }
       await this.writeAccount(ltuid, record)
@@ -589,21 +483,18 @@ export default class DeviceManager {
     })
   }
 
-  static async abortLoginSession(sessionId) {
-    if (!sessionId) return false
-    await redis.del(sessionKey(sessionId))
-    return true
-  }
-
   static async refreshDeviceFp(ltuid, cookie = '', options = {}) {
+    if (!canUseDevice(options)) return null
     ltuid = String(ltuid || await this.getLtuid(cookie) || '').trim()
     if (!/^\d{4,12}$/.test(ltuid)) return null
     const existing = await this.readAccount(ltuid)
+    if (existing && !canUseDevice(existing)) return null
     if (!existing?.profile || !existing.deviceId) return await this.getForAccount(ltuid, cookie, options)
     return await this.withAccountLock(ltuid, async () => {
       const current = await this.readAccount(ltuid)
       if (!current?.profile || !current.deviceId) throw new Error('账号设备档案在刷新期间丢失')
-      if (!options.force && Date.now() - Number(current.fpUpdatedAt || current.updatedAt || 0) < FP_REFRESH_INTERVAL) return current
+      if (!canUseDevice(current)) return null
+      if (!options.force && Date.now() - Number(current.fpUpdatedAt) < FP_REFRESH_INTERVAL) return current
       const profile = {
         ...current.profile,
         deviceFp: '',
@@ -618,13 +509,13 @@ export default class DeviceManager {
       profile.updatedAt = Date.now()
       const record = { ...current, deviceFp: profile.deviceFp, profile, updatedAt: Date.now(), fpUpdatedAt: Date.now(), registeredAt: 0, registerAttemptAt: 0 }
       await this.writeAccount(ltuid, record)
-      await this.ensureRegistered(ltuid, cookie, record, { server: current.server, biz: current.biz, isOs: current.isOs, uid: current.uid, ...options })
+      await this.ensureRegistered(ltuid, cookie, record, { server: current.server, biz: current.biz, uid: current.uid, ...options })
       return record
     })
   }
 
   static async registerDevice(ltuid, cookie, record, options = {}) {
-    if (!this.isCookieToken(cookie) || !record?.profile || options.isOs || /(?:os_|global|prod_official_(?:us|usa|eu|eur|asia|cht|tw|hk|kr)|prod_gf_(?:us|usa|eu|eur|jp|sg|asia|cht|tw|hk|kr))/i.test(`${options.server || ''} ${options.biz || ''}`)) return false
+    if (!this.isCookieToken(cookie) || !record?.profile || !canUseDevice(options) || !canUseDevice(record)) return false
     try {
       const { default: MysApi } = await import('../mys/mysApi.js')
       const uid = String(options.uid || ltuid)

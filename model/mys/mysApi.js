@@ -2,12 +2,11 @@ import md5 from 'md5'
 import crypto from 'node:crypto'
 import _ from 'lodash'
 import fetch from 'node-fetch'
-import cfg from '../../../../lib/config/config.js'
 import getDeviceFp from '../getDeviceFp.js'
 import ApiTool from './apiTool.js'
-import { resolveServerType, getGameFromBiz } from './serverType.js'
+import Config from '../Cfg.js'
+import { resolveServerType, getGameFromBiz, isDomesticUid, isDomesticContext, cnServer } from './serverType.js'
 
-let HttpsProxyAgent = ''
 export default class MysApi {
   /**
    * @param uid 游戏uid
@@ -49,13 +48,8 @@ export default class MysApi {
       'results',
       'in',
       'res',
-      'qrCodeLogin',
-      'qrCodeQuery',
       'AuthKey',
-      'AuthKeyByCookieToken',
-      'exchange',
-      'getBySToken',
-      'material'
+      'exchange'
     ]
 
     this.gttypes = [
@@ -73,7 +67,7 @@ export default class MysApi {
   static skScanCache = null
 
   static getLtuid(ck = '') {
-    let ret = String(ck || '').match(/(?:ltuid_v2|account_id_v2|ltuid|account_id|stuid)=(\d+)/)
+    let ret = String(ck || '').match(/(?:ltuid_v2|account_id_v2|stuid)=(\d+)/)
     return ret ? ret[1] : ''
   }
 
@@ -120,10 +114,6 @@ export default class MysApi {
     }
 
     const roleRecords = (records.length ? records : (sk.roles?.length ? sk.roles : [sk]))
-      .map(role => ({
-        ...role,
-        legacyType: role.legacyType ?? sk.legacyType ?? sk.type
-      }))
     const resolution = resolveServerType(roleRecords)
     if (!resolution.type) {
       return {
@@ -146,12 +136,11 @@ export default class MysApi {
 
     // Passport 的 Stoken 交换是账号级操作，不应使用 bh3/android01 等角色服区服。
     // 使用稳定、已在 gs API 映射中注册的 Passport 上下文，避免角色 region 导致 exchange 路由缺失。
-    const passportServer = resolution.type === 'mys' ? 'cn_gf01' : 'os_usa'
-    const passportBiz = resolution.type === 'mys' ? 'hk4e_cn' : 'hk4e_global'
+    const passportServer = 'cn_gf01'
+    const passportBiz = 'hk4e_cn'
     const { default: DeviceManager } = await import('../device/DeviceManager.js')
     const accountDevice = await DeviceManager.getForAccount(String(sk.stuid), '', {
-      game: 'bbs', uid, server: passportServer, biz: passportBiz,
-      isOs: resolution.type === 'hoyolab'
+      game: 'bbs', uid, server: passportServer, biz: passportBiz
     })
     if (!accountDevice?.deviceFp || !accountDevice?.deviceId) {
       return { ok: false, reason: '无法取得该账号的 Genshin 设备档案，已停止 Stoken 交换' }
@@ -171,38 +160,25 @@ export default class MysApi {
 
     let ltoken = ''
     let cookieToken = ''
-    if (resolution.type === 'hoyolab') {
-      const res = await mysApi.getData('getBySToken')
-      if (!res?.data || (res?.retcode != null && Number(res.retcode) !== 0)) {
-        return { ok: false, reason: MysApi.describeExchangeFailure('HoYoLAB Stoken 交换', res, mysApi) }
-      }
-      const tokens = Array.isArray(res.data.tokens) ? res.data.tokens : []
-      ltoken = tokens.find(item => Number(item.token_type) === 2)?.token || tokens[0]?.token || ''
-      cookieToken = tokens.find(item => Number(item.token_type) === 4)?.token || tokens[1]?.token || ''
-      if (!ltoken || !cookieToken) {
-        return { ok: false, reason: 'HoYoLAB Stoken 交换成功响应，但未同时返回 token_type=2 和 token_type=4' }
-      }
-    } else {
-      const ltokenRes = await mysApi.getData('exchange', {
-        token: sk.stoken,
-        type: 2,
-        mid: sk.mid
-      })
-      if (!ltokenRes?.data?.token?.token || (ltokenRes?.retcode != null && Number(ltokenRes.retcode) !== 0)) {
-        return { ok: false, reason: MysApi.describeExchangeFailure('获取 Ltoken', ltokenRes, mysApi) }
-      }
-
-      const cookieRes = await mysApi.getData('exchange', {
-        token: sk.stoken,
-        type: 4,
-        mid: sk.mid
-      })
-      if (!cookieRes?.data?.token?.token || (cookieRes?.retcode != null && Number(cookieRes.retcode) !== 0)) {
-        return { ok: false, reason: MysApi.describeExchangeFailure('获取 Cookie Token', cookieRes, mysApi) }
-      }
-      ltoken = ltokenRes.data.token.token
-      cookieToken = cookieRes.data.token.token
+    const ltokenRes = await mysApi.getData('exchange', {
+      token: sk.stoken,
+      type: 2,
+      mid: sk.mid
+    })
+    if (!ltokenRes?.data?.token?.token || (ltokenRes?.retcode != null && Number(ltokenRes.retcode) !== 0)) {
+      return { ok: false, reason: MysApi.describeExchangeFailure('获取 Ltoken', ltokenRes, mysApi) }
     }
+
+    const cookieRes = await mysApi.getData('exchange', {
+      token: sk.stoken,
+      type: 4,
+      mid: sk.mid
+    })
+    if (!cookieRes?.data?.token?.token || (cookieRes?.retcode != null && Number(cookieRes.retcode) !== 0)) {
+      return { ok: false, reason: MysApi.describeExchangeFailure('获取 Cookie Token', cookieRes, mysApi) }
+    }
+    ltoken = ltokenRes.data.token.token
+    cookieToken = cookieRes.data.token.token
 
     if (!ltoken || !cookieToken) {
       return { ok: false, reason: 'Stoken 交换结果缺少 Ltoken 或 Cookie Token' }
@@ -272,7 +248,7 @@ export default class MysApi {
       if (MysApi.skScanCache && Date.now() - MysApi.skScanCache.at < 10 * 1000) {
         sks = MysApi.skScanCache.sks
       } else {
-        sks = await Cfg.getsks(true, '', false, true)
+        sks = await Cfg.getsks(true, '', true)
         MysApi.skScanCache = { at: Date.now(), sks }
       }
 
@@ -288,13 +264,7 @@ export default class MysApi {
       }
 
       // 汇总同一 stuid 在所有 QQ YAML、所有游戏角色中的区服证据。
-      const roleRecords = candidates.flatMap(item => {
-        const roles = Array.isArray(item.roles) && item.roles.length ? item.roles : [item]
-        return roles.map(role => ({
-          ...role,
-          legacyType: role.legacyType ?? item.legacyType ?? item.type
-        }))
-      })
+    const roleRecords = candidates.flatMap(item => item.roles)
       const serverResolution = resolveServerType(roleRecords)
       if (!serverResolution.type) {
         return {
@@ -318,6 +288,7 @@ export default class MysApi {
       // BBS 请求没有游戏 UID；交换过程统一使用共享的服别解析和 Token 交换函数。
       const targetGame = requestedGame || getGameFromBiz(selectedRole.game_biz) || 'gs'
       const mys = await MysUser.create(ltuid)
+      if (mys && mys.type !== 'mys') return { ok: false, reason: '仅支持国服账号' }
       if (!mys?.ck) return { ok: false, reason: 'MysUsers 中不存在可更新的 Cookie 记录' }
 
       const exchange = await MysApi.exchangeStoken({
@@ -378,7 +349,17 @@ export default class MysApi {
     return this._device
   }
 
+  getServer() {
+    return cnServer(this.uid, this.game)
+  }
+
+  supportsAccount() {
+    return isDomesticContext(this.server, this.biz) &&
+      (this.game === 'bbs' || this.game === 'all' || !this.uid || isDomesticUid(this.uid, this.game))
+  }
+
   getUrl(type, data = {}) {
+    if (!this.supportsAccount()) return false
     const profile = data.deviceProfile || this.deviceProfile
     if (profile) {
       this.deviceProfile = profile
@@ -396,7 +377,6 @@ export default class MysApi {
       adid: profile.adid,
       appSetId: profile.appSetId,
       bbsDeviceId: profile.bbsDeviceId,
-      hoyolabDeviceId: profile.bbsDeviceId,
       seedId: profile.seedId,
       fpDeviceId: profile.fpDeviceId,
       seedFp: profile.seedFp,
@@ -423,7 +403,9 @@ export default class MysApi {
       appInstallTimeDiff: profile.appInstallTimeDiff,
       appUpdateTimeDiff: profile.appUpdateTimeDiff
     } : {}
-    let urlMap = this.apiTool.getUrlMap({ ...profileData, ...data, deviceProfile: profile, deviceId: data.deviceId || this.device })
+    // 同一请求的请求头、UA 和请求体使用同一份版本配置。
+    const versions = Config.getMysVersions()
+    let urlMap = this.apiTool.getUrlMap({ ...profileData, ...data, deviceProfile: profile, deviceId: data.deviceId || this.device }, versions)
     if (!urlMap[type]) return false
 
     let { url, query = '', body = '', config = '', types = '', sign = ''  } = urlMap[type]
@@ -432,7 +414,9 @@ export default class MysApi {
     if (body) body = JSON.stringify(body)
 
     this.forumid = data.forumid || ''
-    let headers = this.getHeaders(types, query, body, sign)
+    // 设备登录与保存使用社区操作鉴权 Salt，保留设备请求头。
+    const isDevice = type === 'deviceLogin' || type === 'saveDevice'
+    let headers = this.getHeaders(isDevice ? 'device' : types, query, body, sign, versions)
 
     if (profile) {
       const osVersion = profile.androidVersion || '13'
@@ -445,7 +429,7 @@ export default class MysApi {
       headers['x-rpc-sys_version'] = osVersion
       headers['x-rpc-csm_source'] = 'myself'
       if (headers['User-Agent'] && !/^okhttp\//i.test(headers['User-Agent'])) {
-        headers['User-Agent'] = `Mozilla/5.0 (Linux; Android ${osVersion}; ${modelName} Build/${deviceDisplay}; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/111.0.5563.116 Mobile Safari/537.36 miHoYoBBS/2.118.1`
+        headers['User-Agent'] = `Mozilla/5.0 (Linux; Android ${osVersion}; ${modelName} Build/${deviceDisplay}; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/111.0.5563.116 Mobile Safari/537.36 miHoYoBBS/${versions.mysAppVersion}`
       }
     }
 
@@ -457,7 +441,7 @@ export default class MysApi {
     const deviceId = data.deviceId || profile?.deviceId
     if (deviceId) headers['x-rpc-device_id'] = deviceId
 
-    if (type == 'deviceLogin' || type == 'saveDevice') {
+    if (isDevice) {
       try {
         headers['x-rpc-sys_version'] = profile?.androidVersion || '13'
         headers['x-rpc-client_type'] = '2'
@@ -466,78 +450,19 @@ export default class MysApi {
         headers['Host'] = 'bbs-api.miyoushe.com'
         headers['User-Agent'] = 'okhttp/4.9.3'
         headers['Referer'] = 'https://app.mihoyo.com/'
-        headers['DS'] = this.getDs2()
       } catch (error) {
         logger.error(`[genshin]设备信息解析失败：${error.message}`)
       }
     }
 
-    if (type == 'material') {
-      headers['x-rpc-client_type'] = '4'
-      headers['Referer'] = 'https://bbs-api-os.hoyolab.com/'
-    }
-
     return { url, headers, body, config }
   }
 
-  getServer() {
-    const _uid = String(this.uid)
-    const isSr = this.game == 'sr'
-    const isZzz = this.game == 'zzz'
-    const isWd = this.game == 'wd'
-    const isPet = this.game == 'pet'
-    if (isWd) {
-      switch (_uid.slice(0, -7)) {
-        case '11':
-          return 'cn_prod_bb01'// B服
-        case '21':
-          return 'cn_prod_mix01'// 渠道服(华为)
-        case '10':
-          return 'tw_prod_wd01'// 台服
-        case '20':
-          return 'glb_prod_wd01'// 国际服
-      }
-    } else if (isZzz) {
-      switch (_uid.slice(0, -8)) {
-        case '10':
-          return 'prod_gf_us'// 美服
-        case '15':
-          return 'prod_gf_eu'// 欧服
-        case '13':
-          return 'prod_gf_jp'// 亚服
-        case '17':
-          return 'prod_gf_sg'// 港澳台服
-      }
-    } else if (isPet) {
-      switch (_uid.slice(0, -8)) {
-        case '6':
-          return 'prod_official_us'// 美服
-        case '7':
-          return 'prod_official_eu'// 欧服
-        case '8':
-          return 'prod_official_asia'// 亚服
-        case '9':
-          return 'prod_official_cht'// 港澳台服
-      }
-    } else {
-      switch (_uid.slice(0, -8)) {
-        case '5':
-          return isSr ? 'prod_qd_cn' : 'cn_qd01'// B服
-        case '6':
-          return isSr ? 'prod_official_usa' : 'os_usa'// 美服
-        case '7':
-          return isSr ? 'prod_official_eur' : 'os_euro'// 欧服
-        case '8':
-        case '18':
-          return isSr ? 'prod_official_asia' : 'os_asia'// 亚服
-        case '9':
-          return isSr ? 'prod_official_cht' : 'os_cht'// 港澳台服
-      }
-    }
-    return isWd ? 'cn_prod_gf01' : isPet ? 'prod_gf_cn' : (isZzz || isSr) ? 'prod_gf_cn' : 'cn_gf01'// 官服
-  }
-
   async getData(type, data = {}, cached = false, refreshed = false) {
+    if (!this.supportsAccount()) {
+      this._lastRequestError = { kind: 'unsupported_region', type }
+      return false
+    }
     this._lastRequestError = null
     if (!refreshed) this._ckRefreshResult = null
     // 保存原始参数用于刷新 Cookie 后重试；后续处理只修改浅拷贝。
@@ -576,16 +501,6 @@ export default class MysApi {
         this._device = device.deviceId
         this.deviceFp = device.deviceFp
         this._device_fp = { retcode: 0, data: { device_fp: device.deviceFp } }
-      } else if (type === 'qrCodeLogin' || type === 'qrCodeQuery') {
-        const { default: DeviceManager } = await import('../device/DeviceManager.js')
-        const session = await DeviceManager.createLoginSession('', { game: 'bbs', server: 'cn_gf01', biz: 'hk4e_cn' })
-        this.deviceProfile = session.profile
-        this.option.deviceProfile = session.profile
-        this.deviceSessionId = session.sessionId
-        this._device = session.deviceId
-        this.deviceFp = session.deviceFp
-        this._device_fp = { retcode: 0, data: { device_fp: session.deviceFp } }
-        data = { ...data, deviceId: session.deviceId, deviceFp: session.deviceFp, deviceProfile: session.profile }
       }
     }
 
@@ -608,9 +523,13 @@ export default class MysApi {
       return false
     }
 
-    let cacheKey = this.cacheKey(type, data)
-    let cache = await redis.get(cacheKey)
-    if (cache) return JSON.parse(cache)
+    // 客服授权只供本次充值查询使用，不从 Redis 读取或写入。
+    const isPayAuth = type === 'AuthKey' && data.auth_appid === 'csc'
+    const cacheKey = isPayAuth ? null : this.cacheKey(type, data)
+    if (!isPayAuth) {
+      let cache = await redis.get(cacheKey)
+      if (cache) return JSON.parse(cache)
+    }
 
     let reqCk = this.cookie
     headers.Cookie = this.cookie
@@ -634,14 +553,16 @@ export default class MysApi {
 
     let param = {
       headers,
-      agent: await this.getAgent(),
       timeout: 10000
+    }
+    if (isPayAuth) {
+      param.redirect = 'error'
+      param.signal = AbortSignal.timeout(10000)
+      param.headers['Content-Type'] = 'application/json; charset=utf-8'
     }
     if (body) {
       param.method = 'post'
       param.body = body
-    } else if (type == 'bbsGetCookie' && !/cn_|_cn/.test(this.server)) {
-      param.method = 'post'
     } else {
       param.method = 'get'
     }
@@ -661,9 +582,9 @@ export default class MysApi {
     } catch (error) {
       this._lastRequestError = {
         kind: 'network',
-        message: error?.message || String(error)
+        message: isPayAuth ? '客服授权请求异常' : error?.message || String(error)
       }
-      logger.error(error.toString())
+      logger.error(isPayAuth ? '[充值记录] 客服授权请求异常' : error.toString())
       return false
     }
 
@@ -684,9 +605,9 @@ export default class MysApi {
     } catch (error) {
       this._lastRequestError = {
         kind: 'invalid_json',
-        message: error?.message || String(error)
+        message: isPayAuth ? '客服授权响应解析失败' : error?.message || String(error)
       }
-      logger.warn(`[米游社接口][${type}][${this.uid}] 响应 JSON 解析失败：${error?.message || error}`)
+      logger.warn(isPayAuth ? '[充值记录] 客服授权响应解析失败' : `[米游社接口][${type}][${this.uid}] 响应 JSON 解析失败：${error?.message || error}`)
       return false
     }
     if (!res || typeof res !== 'object') {
@@ -701,12 +622,12 @@ export default class MysApi {
       const record = this.deviceRecord || {}
       logger.warn(`[DeviceManager][ltuid:${this.deviceLtuid || 'unknown'}] ${type} 返回 retcode=5003；设备字段长度：deviceId=${String(profile.deviceId || this._device || '').length}, deviceFp=${String(profile.deviceFp || this.deviceFp || '').length}, fpDeviceId=${String(profile.fpDeviceId || '').length}, seedFp=${String(profile.seedFp || '').length}, registrationId=${String(profile.registrationId || '').length}；registered=${Boolean(record.registeredAt)}, registerAttempted=${Boolean(record.registerAttemptAt)}, cookieTokenPresent=${/(?:^|[;\s&])cookie_token(?:_v2)?=/.test(String(this.cookie || ''))}`)
     }
-    if (cached) this.cache(res, cacheKey)
+    if (cached && !isPayAuth) this.cache(res, cacheKey)
 
     // 社区签到使用 SK，不能换成 CK 重试；保留原始登录失效结果。
     const isBbsSk = this.game === 'bbs' && /(?:^|;)\s*stoken\s*=/.test(reqCk)
     // 只有实际游戏 Cookie 请求才尝试自动刷新；Stoken 交换接口本身不能递归刷新。
-    if (!isBbsSk && !refreshed && !/exchange|getBySToken/.test(type) && MysApi.isLoginError(res)) {
+    if (!isBbsSk && !refreshed && type !== 'exchange' && MysApi.isLoginError(res)) {
       let refresh = await MysApi.refreshCk(reqCk, this.uid, this.game, this.server, this.biz)
       this._ckRefreshResult = refresh
       if (refresh?.ok && refresh.ck && refresh.ck !== reqCk) {
@@ -724,7 +645,7 @@ export default class MysApi {
     return res
   }
 
-  getHeaders(types, query = '', body = '', sign = false) {
+  getHeaders(types, query = '', body = '', sign = false, versions = Config.getMysVersions()) {
     const profile = this.deviceProfile || {}
     const osVersion = profile.androidVersion || '13'
     const modelName = profile.deviceModel || 'XQ-BC52'
@@ -732,23 +653,15 @@ export default class MysApi {
     const buildId = profile.deviceFingerprint?.split('/')[3] || '61.2.A.0.472A'
     const androidAgent = `Mozilla/5.0 (Linux; Android ${osVersion}; ${modelName} Build/${buildId}; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/111.0.5563.116 Mobile Safari/537.36`
     const header = {
-      'x-rpc-app_version': '2.118.1',
+      'x-rpc-app_version': versions.mysAppVersion,
       'x-rpc-client_type': '5',
       'x-rpc-device_id': this._device,
-      'User-Agent': `${androidAgent} miHoYoBBS/2.118.1`,
+      'User-Agent': `${androidAgent} miHoYoBBS/${versions.mysAppVersion}`,
       Referer: 'https://act.mihoyo.com/'
     }
 
-    const header_os = {
-      'x-rpc-app_version': '4.23.0',
-      'x-rpc-client_type': '2',
-      'x-rpc-device_id': this._device,
-      'User-Agent': `${androidAgent} miHoYoBBSOversea/4.23.0`,
-      Referer: 'https://act.hoyolab.com/'
-    }
-
     const header_bbs = {
-      'x-rpc-app_version': '2.118.1',
+      'x-rpc-app_version': versions.mysAppVersion,
       'x-rpc-channel': 'miyousheluodi',
       'x-rpc-client_type': '2',
       Referer: 'https://app.mihoyo.com/',
@@ -757,13 +670,6 @@ export default class MysApi {
       'x-rpc-device_model': modelName,
       'x-rpc-device_name': deviceName,
       'x-rpc-sys_version': osVersion
-    }
-
-    let client
-    if (/_cn/.test(this.biz) || /cn_|_cn/.test(this.server)) {
-      client = header
-    } else {
-      client = header_os
     }
 
     let signgame = this.game == 'gs' ? 'hk4e' : this.game == 'sr' ? 'hkrpg' : this.game == 'zzz' ? 'zzz' : this.game == 'pet' ? 'hyg' : this.game == 'bh3' ? 'bh3' : this.game == 'bh2' ? 'bh2' : 'nxx'
@@ -778,48 +684,22 @@ export default class MysApi {
     switch (types) {
       // 细分签到
       case 'sign':
-        if (/_cn/.test(this.biz) || /cn_|_cn/.test(this.server))
-          return {
-            ...header,
-            ...x_rpc,
-            'X-Requested-With': 'com.mihoyo.hyperion',
-            'x-rpc-channel': 'miyousheluodi',
-            DS: this.SignDs()
-          }
-        else
-          return {
-            ...header_os,
-            ...x_rpc,
-            'X-Requested-With': 'com.mihoyo.hoyolab',
-            'x-rpc-channel': 'google',
-            DS: this.SignDs()
-          }
+        return {
+          ...header,
+          ...x_rpc,
+          'X-Requested-With': 'com.mihoyo.hyperion',
+          'x-rpc-channel': 'miyousheluodi',
+          DS: this.SignDs()
+        }
       case 'bbs':
         return {
           ...header_bbs,
-          DS: (sign ? this.bbsDs(query, body) : this.SignDs("7a047e46eadd8693f09513e55bdf6bd8"))
+          DS: (sign ? this.bbsDs(query, body) : this.SignDs(Config.getDsSalt('dsSaltBbs')))
         }
-      case 'qrcode':
+      case 'device':
         return {
-          'Host': 'passport-api.miyoushe.com',
-          'x-rpc-device_os': `Android ${this.deviceProfile?.androidVersion || '13'}`,
-          'x-rpc-lifecycle_id': this.deviceProfile?.bbsDeviceId || crypto.randomUUID(),
-          'x-rpc-app_id': 'bll8iq97cem8',
-          'x-rpc-device_id': this._device,
-          'x-rpc-device_name': this.deviceProfile?.deviceName || 'Android',
-          'x-rpc-device_fp': this.deviceFp || this.deviceProfile?.deviceFp || '',
-          'x-rpc-client_type': '2',
-          'x-rpc-game_biz': 'bbs_cn',
-          'x-rpc-sdk_version': '1.3.1.2',
-          'x-rpc-device_model': this.deviceProfile?.deviceModel || 'Android',
-          'Content-Type': 'application/json',
-          'User-Agent': `okhttp/4.8.0`,
-          'Connection': 'Keep-Alive',
-          'Accept-Encoding': 'gzip, deflate, br'
-        }
-      case 'hoyocode':
-        return {
-          ...header_os
+          ...header,
+          DS: this.getDs2()
         }
       case 'authkey':
         return {
@@ -834,27 +714,17 @@ export default class MysApi {
           'x-rpc-device_model': this.deviceProfile?.deviceModel || 'Android',
           'x-rpc-app_id': 'bll8iq97cem8'
         }
-      case 'getBySToken':
-        return {
-          ...header_os,
-          'x-rpc-app_id': 'c9oqaq3s3gu8'
-        }
       case 'noheader':
         return {}
     }
     return {
-      ...client,
+      ...header,
       DS: this.getDs(query, body)
     }
   }
 
   getDs(q = '', b = '') {
-    let n = ''
-    if (/_cn/.test(this.biz) || /cn_|_cn/.test(this.server)) {
-      n = 'xV8v4Qu54lUKrEYFZkJhB8cuOh9Asafs'
-    } else {
-      n = 'okr4obncj8bw5a65hbnn5oo6ixjc3l9w'
-    }
+    const n = Config.getDsSalt('dsSaltQuery')
     let t = Math.round(new Date().getTime() / 1000)
     let r = Math.floor(Math.random() * 900000 + 100000)
     let DS = md5(`salt=${n}&t=${t}&r=${r}&b=${b}&q=${q}`)
@@ -864,18 +734,18 @@ export default class MysApi {
   getDs2() {
     let t = Math.round(new Date().getTime() / 1000)
     let r = this.randomString(6)
-    let DS = md5(`salt=WGtruoQrwczmsjLOPXzJLnaAYycsLavx&t=${t}&r=${r}`)
+    let DS = md5(`salt=${Config.getDsSalt('dsSaltBbs')}&t=${t}&r=${r}`)
     return `${t},${r},${DS}`
   }
 
-  bbsDs(q = "", b, salt = "t0qEgfub6cvueAPgR5m9aQWWVciEer7v") {
+  bbsDs(q = "", b, salt = Config.getDsSalt('dsSaltBbsSign')) {
     let t = Math.floor(Date.now() / 1000)
     let r = _.random(100001, 200000)
     let DS = md5(`salt=${salt}&t=${t}&r=${r}&b=${b}&q=${q}`)
     return `${t},${r},${DS}`
   }
 
-  SignDs(salt = 'jEpJb9rRARU2rXDA9qYbZ3selxkuct9a') {
+  SignDs(salt = Config.getDsSalt('dsSaltGameSign')) {
     const t = Math.floor(Date.now() / 1000)
     let r = this.randomString(6)
     const DS = md5(`salt=${salt}&t=${t}&r=${r}`)
@@ -903,25 +773,4 @@ export default class MysApi {
     redis.setEx(cacheKey, this.cacheCd, JSON.stringify(res))
   }
 
-  async getAgent() {
-    let proxyAddress = cfg.bot.proxyAddress
-    if (!proxyAddress) return null
-    if (proxyAddress === 'http://0.0.0.0:0') return null
-
-    if (/_cn/.test(this.biz) || /cn_|_cn/.test(this.server)) return null
-
-    if (HttpsProxyAgent === '') {
-      HttpsProxyAgent = await import('https-proxy-agent').catch((err) => {
-        logger.error(err)
-      })
-
-      HttpsProxyAgent = HttpsProxyAgent ? HttpsProxyAgent.HttpsProxyAgent : undefined
-    }
-
-    if (HttpsProxyAgent) {
-      return new HttpsProxyAgent(proxyAddress)
-    }
-
-    return null
-  }
 }

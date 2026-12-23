@@ -1,3 +1,4 @@
+import { isDomesticUid } from './mys/serverType.js'
 // https://uigf.org/zh/standards/uigf.html
 export const games = {
   gs: { key: 'hk4e', name: '原神', pools: { 100: '新手', 200: '常驻', 301: '角色', 302: '武器', 500: '集录' } },
@@ -7,7 +8,7 @@ export const games = {
 const languages = 'de-de en-us es-es fr-fr id-id it-it ja-jp ko-kr pt-pt ru-ru th-th tr-tr vi-vn zh-cn zh-tw'.split(' ')
 const timePattern = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/
 const poolType = type => String(type) === '400' ? '301' : String(type)
-const serverZone = uid => ({ 6: -5, 7: 1 })[String(uid)[0]] ?? 8
+const serverZone = () => 8
 
 function compareId(a, b) {
   const x = String(a.id), y = String(b.id)
@@ -94,6 +95,7 @@ export function parseImport(json, requested) {
   const accounts = groups[game].map(account => {
     const uid = String(account.uid ?? '')
     if (!/^\d+$/.test(uid) || !['number', 'string'].includes(typeof account.uid)) throw new Error('账号 UID 无效')
+    if (!isDomesticUid(uid, game)) throw new Error('仅支持国服抽卡记录')
     if (seen.has(uid)) throw new Error(`文件中 UID ${uid} 重复，请先合并记录`)
     seen.add(uid)
     const timezone = Number.isInteger(account.timezone) ? account.timezone : serverZone(uid)
@@ -115,6 +117,7 @@ export function parseImport(json, requested) {
 export function makeExport(game, uid, rows, info, legacy = false) {
   if (!rows.length) throw new Error('暂无可导出的抽卡记录')
   uid = String(uid)
+  if (!isDomesticUid(uid, game)) throw new Error('仅支持国服抽卡记录')
   const zone = rows.find(r => Number.isInteger(r.region_time_zone))?.region_time_zone ?? serverZone(uid)
   const lang = languages.includes(rows[0].lang) ? rows[0].lang : 'zh-cn'
   const list = localRows(rows).map(row => {

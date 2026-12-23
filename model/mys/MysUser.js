@@ -1,3 +1,4 @@
+import { isDomesticUid, isDomesticContext } from './serverType.js'
 /**
  * MysUser 米游社用户类
  * 主键ltuid
@@ -8,7 +9,6 @@
 import DailyCache from './DailyCache.js'
 import BaseModel from './BaseModel.js'
 import NoteUser from './NoteUser.js'
-import MysApi from './mysApi.js'
 import MysUtil from './MysUtil.js'
 import lodash from 'lodash'
 import fetch from 'node-fetch'
@@ -54,12 +54,6 @@ export default class MysUser extends BaseModel {
     return self._cacheThis()
   }
 
-  // 可传入ltuid、cookie、ck对象来创建MysUser实例
-
-  get uid() {
-    return this.uids?.gs?.[0] || ''
-  }
-
   // 在仅传入ltuid时，必须是之前传入过的才能被识别
   static async create(ltuid, db = false) {
     ltuid = MysUtil.getLtuid(ltuid)
@@ -74,6 +68,7 @@ export default class MysUser extends BaseModel {
   static async forEach(fn) {
     let dbs = await MysUserDB.findAll()
     await Data.forEach(dbs, async (db) => {
+      if (db.type !== 'mys') return true
       let mys = await MysUser.create(db.ltuid, db)
       return await fn(mys)
     })
@@ -81,6 +76,7 @@ export default class MysUser extends BaseModel {
 
   // 根据uid获取查询MysUser
   static async getByQueryUid(uid, game = 'gs', onlySelfCk = false) {
+    if (!isDomesticUid(uid, MysUtil.getGameKey(game))) return false
     let servCache = DailyCache.create(uid, game)
     // 查找已经查询过的ltuid || 分配最少查询的ltuid
 
@@ -89,7 +85,7 @@ export default class MysUser extends BaseModel {
       if (!ltuid) return false
 
       let ckUser = await MysUser.create(ltuid)
-      if (!ckUser) {
+      if (!ckUser || ckUser.type !== "mys") {
         await servCache.zDel(tables.detail, ltuid)
         return false
       }
@@ -102,7 +98,7 @@ export default class MysUser extends BaseModel {
       return ckUser
     }
 
-    // 根据uid检索已查询记录。包括公共CK/自己CK/已查询过
+    // 优先复用该 UID 已关联的查询账号。
     let ret = await create(await servCache.zKey(tables.detail, uid))
     if (ret) {
       logger.mark(`[米游社查询][uid：${uid}]${logger.green(`[使用已查询ck：${ret.ltuid}]`)}`)
@@ -204,7 +200,7 @@ export default class MysUser extends BaseModel {
           count++
         }
         let ckUser = await MysUser.create(ck)
-        if (ckUser) {
+        if (ckUser?.type === 'mys') {
           await ckUser.delWithUser()
         }
       }
@@ -212,60 +208,7 @@ export default class MysUser extends BaseModel {
     return count
   }
 
-  /**
-   * 检查CK状态
-   * @param ck 需要检查的CK
-   * @returns {Promise<boolean|{msg: string, uids: *[], status: number}>}
-   */
-  static async checkCkStatus(ck) {
-    let uids = []
-    let err = (msg, status = 2) => {
-      msg = msg + '\n请退出米游社并重新登录后，再次获取CK'
-      return {
-        status,
-        msg,
-        uids
-      }
-    }
-    if (!ck) {
-      return false
-    }
-
-    // 检查绑定UID
-    uids = await MysUser.getCkUid(ck, true, true)
-    if (!uids.uids || uids.uids.length === 0) {
-      return err(uids.msg || 'CK失效')
-    }
-    uids = uids.uids
-    let uid = uids[0]
-    let mys = new MysApi(uid + '', ck, { log: false })
-    // 体力查询
-    let noteRet = await mys.getData('dailyNote')
-    if (noteRet.retcode !== 0 || lodash.isEmpty(noteRet.data)) {
-      let msg = noteRet.message !== 'OK' ? noteRet.message : 'CK失效'
-      return err(`${msg || 'CK失效或验证码'}，无法查询体力及角色信息`, 3)
-    }
-
-    // 角色查询
-    let roleRet = await mys.getData('character')
-    if (roleRet.retcode !== 0 || lodash.isEmpty(roleRet.data)) {
-      let msg = noteRet.message !== 'OK' ? noteRet.message : 'CK失效'
-      return err(`${msg || 'CK失效'}，当前CK仍可查询体力，无法查询角色信息`, 2)
-    }
-
-    let detailRet = await mys.getData('detail', { avatar_id: 10000021 })
-    if (detailRet.retcode !== 0 || lodash.isEmpty(detailRet.data)) {
-      let msg = noteRet.message !== 'OK' ? noteRet.message : 'CK失效'
-      return err(`${msg || 'CK失效'}，当前CK仍可查询体力及角色，但无法查询角色详情数据`, 1)
-    }
-    return {
-      uids,
-      status: 0,
-      msg: 'CK状态正常'
-    }
-  }
-
-  // 不建议使用，为了兼容老数据格式，后续废弃
+  // 供查询、兑换和账本使用的角色登录信息。
   getCkInfo(game = 'gs') {
     return {
       ck: this.ck,
@@ -290,7 +233,7 @@ export default class MysUser extends BaseModel {
 
   hasUid(uid, game = 'gs') {
     game = this.gameKey(game)
-    return this.uids[game].includes(uid + '')
+    return this.getUids(game).includes(uid + '')
   }
 
   getUid(game = 'gs') {
@@ -299,7 +242,7 @@ export default class MysUser extends BaseModel {
 
   getUids(game = 'gs') {
     let gameKey = this.gameKey(game)
-    return this.uids[gameKey] || []
+    return this.type === 'mys' ? (this.uids?.[gameKey] || []).filter(uid => isDomesticUid(uid, gameKey)) : []
   }
 
   getUidInfo() {
@@ -322,47 +265,25 @@ export default class MysUser extends BaseModel {
       return { status, msg }
     }
 
-    const roleResponses = []
-    let msg = 'error'
-    for (let serv of ['mys', 'hoyolab']) {
-      let roleRes = await this.getGameRole(serv)
-      if (roleRes?.retcode === 0) {
-        const list = Array.isArray(roleRes?.data?.list) ? roleRes.data.list : []
-        if (list.length) roleResponses.push({ serv, list })
-        continue
-      }
-      if (Number(roleRes?.retcode) === -100) {
-        msg = '该ck已失效，请重新登录获取'
-      } else if (roleRes?.message) {
-        msg = roleRes.message
-      }
-    }
-
-    if (!roleResponses.length) return err(msg)
-    this.type = roleResponses.every(item => item.serv === 'hoyolab') ? 'hoyolab' : 'mys'
-    let playerList = roleResponses.flatMap(item => item.list)
+    if (this.type !== 'mys') return err('仅支持国服账号')
+    const response = await this.getGameRole('mys')
+    if (Number(response?.retcode) === -100) return err('该ck已失效，请重新登录获取')
+    if (response?.retcode !== 0) return err(response?.message || '无法获取国服角色')
+    this.type = 'mys'
+    let playerList = Array.isArray(response.data?.list) ? response.data.list : []
     playerList = playerList.filter(v => [
       'hk4e_cn',
-      'hk4e_global',
       'hkrpg_cn',
-      'hkrpg_global',
       'nap_cn',
-      'nap_global',
       'nxx_cn',
-      'nxx_global',
-      'nxx_tw',
       'bh3_cn',
-      'bh3_global',
       'bh2_cn',
       'hyg_cn',
-      'hyg_global'
-    ].includes(v.game_biz))
+    ].includes(v.game_biz) && isDomesticUid(v.game_uid, this.getGameKey(v.game_biz)) && isDomesticContext(v.region, v.game_biz))
     if (!playerList || playerList.length <= 0) {
       return err('该账号尚未绑定原神、星铁、绝区零、未定、崩三、崩二或星布谷地角色')
     }
 
-    this.gsUids = []
-    this.srUids = []
 
     /** 米游社默认展示的角色 */
     for (let val of playerList) {
@@ -376,25 +297,18 @@ export default class MysUser extends BaseModel {
   getGameKey(gameBiz) {
     switch (gameBiz) {
       case 'hk4e_cn':
-      case 'hk4e_global':
         return 'gs'
       case 'hkrpg_cn':
-      case 'hkrpg_global':
         return 'sr'
       case 'nap_cn':
-      case 'nap_global':
         return 'zzz'
       case 'nxx_cn':
-      case 'nxx_global':
-      case 'nxx_tw':
         return 'wd'
       case 'bh3_cn':
-      case 'bh3_global':
         return 'bh3'
       case 'bh2_cn':
         return 'bh2'
       case 'hyg_cn':
-      case 'hyg_global':
         return 'pet'
       default:
         return 'gs'
@@ -402,39 +316,16 @@ export default class MysUser extends BaseModel {
   }
 
   async getGameRole(serv = 'mys') {
+    if (serv !== 'mys') return false
     let ck = this.ck
     let url = {
       mys: 'https://api-takumi.mihoyo.com/binding/api/getUserGameRolesByCookie',
-      hoyolab: 'https://sg-public-api.hoyolab.com/binding/api/getUserGameRolesByCookie'
     }
 
     let res = await fetch(url[serv], { method: 'get', headers: { Cookie: ck } })
     if (!res.ok) return false
     res = await res.json()
 
-    return res
-  }
-
-  // 获取米游社通行证id
-  async getUserFullInfo(serv = 'mys') {
-    let ck = this.ck
-    let url = {
-      mys: 'https://bbs-api.mihoyo.com/user/wapi/getUserFullInfo?gids=2',
-      hoyolab: ''
-    }
-    let res = await fetch(url[serv], {
-      method: 'get',
-      headers: {
-        Cookie: ck,
-        Accept: 'application/json, text/plain, */*',
-        Connection: 'keep-alive',
-        Host: 'bbs-api.mihoyo.com',
-        Origin: 'https://m.bbs.mihoyo.com',
-        Referer: 'https://m.bbs.mihoyo.com/'
-      }
-    })
-    if (!res.ok) return res
-    res = await res.json()
     return res
   }
 
@@ -465,7 +356,7 @@ export default class MysUser extends BaseModel {
   // 设置ck数据
   setCkData(data = {}) {
     this.ck = data.ck || this.ck || ''
-    this.type = data.type || this.type || 'mys'
+    if ('type' in data) this.type = data.type
     this.device = data.device || this.device || MysUtil.getDeviceGuid()
     this.uids = this.uids || {}
     let self = this
@@ -489,6 +380,7 @@ export default class MysUser extends BaseModel {
     uid = '' + uid
     if (/\d{8,10}/.test(uid)) {
       let gameKey = this.gameKey(game)
+      if (!isDomesticUid(uid, gameKey)) return false
       let uids = this.uids[gameKey]
       if (!uids.includes(uid)) {
         uids.push(uid)
@@ -497,25 +389,22 @@ export default class MysUser extends BaseModel {
     return true
   }
 
-  hasGame(game = 'gs') {
-    game = this.gameKey(game)
-    return this.uids[game]?.length > 0
-  }
-
   // 初始化当前MysUser缓存记录
   async initCache() {
+    if (this.type !== 'mys') return
     if (!this.ltuid || !this.ck) {
       return
     }
     let self = this
     await MysUtil.eachGame(async (game) => {
-      let uids = self.uids[game]
+      let uids = self.getUids(game)
       await this.addQueryUid(uids, game)
       let cache = self.getCache(game)
       let cacheSearchList = await cache.get(tables.del, this.ltuid, true)
       // 这里不直接插入，只插入当前查询记录中没有的值
       if (cacheSearchList && cacheSearchList.length > 0) {
         for (let searchedUid of cacheSearchList) {
+          if (!isDomesticUid(searchedUid, game)) continue
           // 检查对应uid是否有新的查询记录
           if (!await this.getQueryLtuid(searchedUid, game)) {
             await this.addQueryUid(searchedUid, game)
@@ -585,7 +474,7 @@ export default class MysUser extends BaseModel {
       }
       return
     }
-    if (uid) {
+    if (this.type === 'mys' && uid && isDomesticUid(uid, this.gameKey(game))) {
       let cache = this.getCache(game)
       await cache.zAdd(tables.detail, this.ltuid, uid)
     }
@@ -609,7 +498,6 @@ export default class MysUser extends BaseModel {
       return false
     }
     let gameKey = this.gameKey(game)
-    let uids = this.uids[gameKey] || []
-    return uids.includes(uid + '')
+    return this.getUids(gameKey).includes(uid + '')
   }
 }

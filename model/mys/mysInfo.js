@@ -1,5 +1,5 @@
+import { isDomesticUid } from './serverType.js'
 import MysApi from './mysApi.js'
-import GsCfg from '../gsCfg.js'
 import lodash from 'lodash'
 import NoteUser from './NoteUser.js'
 import MysUser from './MysUser.js'
@@ -10,7 +10,7 @@ import VerificationStats from '../VerificationStats.js'
 import common from '../../../../lib/common/common.js'
 
 export default class MysInfo {
-  static tips = '请先#绑定Cookie\n发送【Cookie帮助】查看配置教程'
+  static tips = '请先发送【#扫码登录】绑定账号'
 
   constructor(e) {
     if (e) {
@@ -48,8 +48,6 @@ export default class MysInfo {
       'hard_challenge',
       'hard_challenge_popularity'
     ]
-
-    this.gtest = false
   }
 
   static async init (e, api) {
@@ -97,6 +95,10 @@ export default class MysInfo {
     let gametype = ({ gs: '#', sr: '*', zzz: '%', wd: '&', bh3: '!', bh2: '￥', pet: '，', hna: '。' })[game] || '#'
     if (e.uid && matchMsgUid) {
       /** 没有绑定的自动绑定 */
+      if (!isDomesticUid(e.uid, game)) {
+        if (e.noTips !== true) await e.reply('仅支持国服 UID')
+        return false
+      }
       return user.autoRegUid(e.uid, game)
     }
 
@@ -141,6 +143,10 @@ export default class MysInfo {
     if (!matchMsgUid) uid = user.getUid(game)
     if (uid) {
       /** 没有绑定的自动绑定 */
+      if (!isDomesticUid(uid, game)) {
+        if (e.noTips !== true) await e.reply('仅支持国服 UID')
+        return false
+      }
       return user.autoRegUid(uid, game)
     }
 
@@ -168,7 +174,7 @@ export default class MysInfo {
     if (!selfUser.hasCk) {
       if (e.noTips !== true) {
         e.reply(['尚未绑定Cookie', segment.button([
-          { text: '#Cookie帮助', callback: '#Cookie帮助' }
+          { text: '#扫码登录', callback: '#扫码登录' }
         ])], false, { at: selfUser.qq })
       }
       return false
@@ -202,7 +208,7 @@ export default class MysInfo {
     e.uid = mysInfo.uid
 
     option.game = e?.game || (e?.isSr ? 'sr' : 'gs')
-    // 使用本次查询实际选中的 CK 对应的 MysUser，避免跨游戏或公共 CK 场景拿错设备 ID。
+    // 使用查询池实际选中的账号对应的设备 ID。
     const ckUser = mysInfo.ckUser || (mysInfo.ckInfo.ltuid ? await MysUser.create(mysInfo.ckInfo.ltuid) : false)
     option.device = ckUser?.device
     let mysApi = new MysApi(mysInfo.uid, mysInfo.ckInfo.ck, option)
@@ -226,7 +232,6 @@ export default class MysInfo {
 
       for (let i in res) {
         res[i] = await mysInfo.checkCode(res[i], res[i].api, mysApi, api[res[i].api])
-        mysInfo.gtest = true
 
         if (res[i]?.retcode === 0) continue
 
@@ -241,31 +246,8 @@ export default class MysInfo {
   }
 
   /**
-   * 初始化公共CK
-   * @returns {Promise<void>}
-   */
-  static async initPubCk () {
-    // 初始化公共CK
-    let pubCount = 0
-    let pubCks = GsCfg.getConfig('mys', 'pubCk') || []
-    for (let ck of pubCks) {
-      let pubUser = await MysUser.create(ck)
-      if (pubUser) {
-        let ret = await pubUser.initCache({ qq: 'pub' })
-        if (ret) {
-          pubCount++
-        }
-        if (pubCount >= 20) {
-          break
-        }
-      }
-    }
-    logger.mark(`加载公共ck：${pubCount}个`)
-  }
-
-  /**
    * 初始化用户CK
-   * 默认会将用户CK加入查询池
+   * 将用户 CK 加入查询池
    * @returns {Promise<void>}
    */
   static async initUserCk () {
@@ -297,19 +279,11 @@ export default class MysInfo {
     if (clearData)
       await MysUser.clearCache()
 
-    // 先初始化用户CK，减少一些公共CK中ltuid无法识别的情况
     await MysInfo.initUserCk()
-    // 初始化公共ck
-    await MysInfo.initPubCk()
 
     await cache.set('cache-ready', new Date() * 1)
     delete this.initing
     return true
-  }
-
-  static async getBingCkUid () {
-    let res = await GsCfg.getBingCk()
-    return { ...res.ck }
   }
 
   // 获取uid绑定的ck信息
@@ -355,8 +329,8 @@ export default class MysInfo {
     }
 
     if (!this.ckInfo.ck) {
-      this.e.reply(['暂无可用CK，请绑定更多用户或设置公共ck..', segment.button([
-        { text: '#Cookie帮助', callback: '#Cookie帮助' }
+      this.e.reply(['暂无可用 CK，请先发送【#扫码登录】绑定账号。', segment.button([
+        { text: '#扫码登录', callback: '#扫码登录' }
       ])])
     }
 
@@ -398,14 +372,7 @@ export default class MysInfo {
       { text: `${gametype}扫码登录`, callback: `${gametype}扫码登录` },
       { text: `${gametype}刷新ck`, callback: `${gametype}刷新ck` }
     ])
-    this.hoyoButton = segment.button([
-      { text: 'HoYoLAB', link: 'https://hoyolab.com' },
-      { text: '#ck帮助', callback: '#ck帮助' }
-    ],[
-      { text: `${gametype}sk帮助`, callback: `${gametype}sk帮助` },
-      { text: `${gametype}刷新ck`, callback: `${gametype}刷新ck` }
-    ])
-    let button = /^(1[0-9]|[6-9])[0-9]{8}/i.test(this.uid) ? this.hoyoButton : this.mysButton
+    const button = this.mysButton
     if (!res) {
       if (!isTask) this.e.reply([`UID:${this.uid}，米游社接口请求失败，暂时无法查询`, button])
       return false
@@ -434,7 +401,7 @@ export default class MysInfo {
             logger.mark(`[ck失效][uid:${this.uid}][qq:${this.userId}]${ckRefreshed ? '[已自动刷新但重试仍失败]' : ''}`)
             if (!isTask) this.e.reply([`UID:${this.ckInfo.uid}，${ckRefreshed ? 'Cookie已自动刷新，但本次查询仍失败，请稍后再试' : '米游社Cookie已失效'}`, button])
           } else {
-            logger.mark(`[公共ck失效][ltuid:${this.ckInfo.ltuid}]${ckRefreshed ? '[已自动刷新但重试仍失败]' : ''}`)
+            logger.mark(`[查询池CK失效][ltuid:${this.ckInfo.ltuid}]${ckRefreshed ? '[已自动刷新但重试仍失败]' : ''}`)
             if (!isTask) this.e.reply([`UID:${this.uid}，米游社查询失败，请稍后再试`, button])
           }
           if (!isTask && !ckRefreshed) await this.delCk()

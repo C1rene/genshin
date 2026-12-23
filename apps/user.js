@@ -1,32 +1,17 @@
 import plugin from '../../../lib/plugins/plugin.js'
-import fs from 'node:fs'
-import gsCfg from '../model/gsCfg.js'
 import User from '../model/user.js'
 
 export class user extends plugin {
   constructor(e) {
     super({
       name: '用户绑定',
-      dsc: '米游社ck绑定，游戏uid绑定',
+      dsc: '账号查询、扫码登录帮助和游戏 UID 绑定',
       event: 'message',
       priority: 300,
       rule: [
         {
-          reg: '^#?(体力|[Cc](oo)?[Kk](ie)?)帮助',
+          reg: /^#?(?:(?:体力|ck|cookie)帮助|绑定(?:ck|cookie)|(?:ck|cookie)代码)$/i,
           fnc: 'ckHelp'
-        },
-        {
-          reg: '^#[Cc](oo)?[Kk](ie)?代码$',
-          fnc: 'ckCode'
-        },
-        {
-          reg: /^#绑定c(oo)?k(ie)?$/i,
-          fnc: 'bingCk'
-        },
-        {
-          reg: '(.*)_MHYUUID(.*)',
-          event: 'message.private',
-          fnc: 'noLogin'
         },
         {
           reg: /^#?(原神|星铁|绝区零|未定|崩三|崩二|星布|因缘)?我的c(oo)?k(ie)?$/i,
@@ -54,10 +39,6 @@ export class user extends plugin {
           fnc: 'showUid'
         },
         {
-          reg: /^#\s*(检查|我的)*c(oo)?k(ie)?(状态)*$/i,
-          fnc: 'checkCkStatus'
-        },
-        {
           reg: '^#(接受)?绑定(主|子)?(用户|账户|账号)(\\[[a-zA-Z0-9_\\-:\\]+\\]){0,2}$',
           fnc: 'bindNoteUser'
         },
@@ -71,23 +52,12 @@ export class user extends plugin {
   }
 
   async init() {
-    /** 加载旧的绑定ck json */
-    await this.loadOldData()
+    await this.User.restoreGachaUids()
   }
 
   /** 接受到消息都会执行一次 */
   accept() {
     if (!this.e.msg) return
-    if (/\b(?:ltoken|ltoken_v2)=/i.test(this.e.msg) && /\b(?:ltuid|ltuid_v2|account_id|account_id_v2|ltmid|ltmid_v2|account_mid|account_mid_v2|mid)=/i.test(this.e.msg)) {
-      if (this.e.isGroup) {
-        this.reply('请私聊发送Cookie', false, { at: true })
-        return true
-      }
-      this.e.ck = this.e.msg
-      this.e.msg = '#绑定Cookie'
-      return true
-    }
-
     if (/^#?(原神)?绑定uid$/i.test(this.e.msg)) {
       this.setContext("saveUid")
       this.reply("请发送绑定的原神uid", false, { at: true })
@@ -248,32 +218,9 @@ export class user extends plugin {
     this.finish('saveHnaUid')
   }
 
-  /** 未登录ck */
-  async noLogin() {
-    this.reply('绑定Cookie失败\n请先【登录米游社】或【登录通行证】再获取Cookie')
-  }
-
-  /** #ck代码 */
-  async ckCode() {
-    await this.reply('javascript:(()=>{prompt(\'\',document.cookie)})();')
-  }
-
-  /** ck帮助 */
   async ckHelp() {
-    let set = gsCfg.getConfig('mys', 'set')
-    await this.reply(`Cookie绑定配置教程：${set.cookieDoc}\n获取Cookie后【私聊发送】进行绑定`)
-  }
-
-  /** 绑定ck */
-  async bingCk() {
-    let set = gsCfg.getConfig('mys', 'set')
-
-    if (!this.e.ck) {
-      await this.reply(`请【私聊】发送米游社Cookie，获取教程：\n${set.cookieDoc}`)
-      return
-    }
-
-    await this.User.bing()
+    await this.reply('请发送【#扫码登录】绑定账号。已有账号可用【#刷新ck】更新登录状态，请勿发送 CK 或 SK。')
+    return true
   }
 
   /** 删除ck */
@@ -317,18 +264,6 @@ export class user extends plugin {
       return
     }
     await this.User.myCk()
-  }
-
-  /** 加载旧的绑定ck json */
-  async loadOldData() {
-    await this.User.loadOldDataV2()
-    await this.User.loadOldDataV3()
-    await this.User.loadOldUid()
-  }
-
-  /** 检查用户CK状态 **/
-  async checkCkStatus() {
-    await this.User.checkCkStatus()
   }
 
   async bindNoteUser() {

@@ -169,8 +169,7 @@ export class exchange extends plugin {
       priority: Cfg.getConfig('config').priority,
       rule: [
         {
-          // 星铁国际服兑换码渠道已移除；星铁国服直播码列表仍可供 authkey-plugin 批量兑换。
-          reg: /^(?![#\*]?(?:星铁|崩铁)国际服)(?!\*国际服)(#|\*)?(原神|星铁|崩铁|崩三|崩坏三|崩坏3|绝区零)?(国服|国际服)?(直播|前瞻)?兑换码$/,
+          reg: /^(#|\*)?(原神|星铁|崩铁|崩三|崩坏三|崩坏3|绝区零)?(国服)?(直播|前瞻)?兑换码$/,
           fnc: 'getCode'
         },
         {
@@ -184,13 +183,6 @@ export class exchange extends plugin {
   }
 
   async getCode() {
-    let hoyo = this.e.msg.match('国际服')
-    if (hoyo) {
-      if (this.gameKey === 'sr') {
-        return this.e.reply('星铁国际服兑换码功能已移除；星铁国服官服请使用 authkey-plugin。')
-      }
-      return this.getHoyoCode()
-    }
     let reg = this.e.msg.match(/^(#|\*)?(原神|星铁|崩铁|崩三|崩坏三|崩坏3|绝区零)?(国服)?(直播|前瞻)?兑换码$/)
     this.uid = '75276539'
     this.gid = '2'
@@ -261,7 +253,7 @@ export class exchange extends plugin {
       this.gid === '6'
         ? '可使用命令“#星铁兑换码使用 / #星铁兑换码兑换 / #星铁cdk-u + 空格 + 兑换码”进行兑换'
         : `可使用命令"${gametype}兑换码使用/兑换码兑换+(空格)+兑换码"进行兑换`,
-      '若兑换失败，请尝试刷新cookie或重新绑定cookie'
+      '若兑换失败，请尝试【#刷新ck】或【#扫码登录】'
     ] : ['请在游戏内输入兑换码领取奖励']
 
     let img = await this.replyCodeList(codes, gametype, 'mys', [
@@ -292,7 +284,7 @@ export class exchange extends plugin {
     if (!token) return null
     try {
       let pending = JSON.parse(await redis.get(`genshin:cdk:pending:${token}`) || 'null')
-      if (!Array.isArray(pending?.codes) || !['mys', 'hoyo'].includes(pending.region)) return null
+      if (!Array.isArray(pending?.codes) || pending.region !== 'mys') return null
       return pending
     } catch (error) {
       return null
@@ -329,7 +321,7 @@ export class exchange extends plugin {
     let uidData = user.getUidData(uid, game)
     let ckUser = uidData?.type === 'ck' ? user.mysUsers[uidData.ltuid || uidData.ltuid_v2] : null
     if (!ckUser?.ck || !ckUser.ownUid(uid, game)) {
-      await this.e.reply(`当前 UID ${uid} 未绑定 Cookie，请绑定对应账号或切换到已绑定 Cookie 的 UID 后再兑换`)
+      await this.e.reply(`当前 UID ${uid} 未绑定 Cookie，请【#扫码登录】或切换到已绑定 Cookie 的 UID 后再兑换`)
       return null
     }
 
@@ -481,41 +473,6 @@ export class exchange extends plugin {
     const t = this.gid === '2' ? '12:00:00' : '23:59:59'
     const time = `${y}-${m}-${d} ${t}`
     return time
-  }
-
-  async getHoyoCode() {
-    let url, gametype, name, game_id
-    let game = this.gameKey
-    if (game == 'gs') {
-      url = 'https://genshin.hoyoverse.com/zh-tw/gift'
-      gametype = '#'
-      name = '原神'
-      game_id = '2'
-    } else if (game == 'zzz') {
-      url = 'https://zenless.hoyoverse.com/redemption'
-      gametype = '%'
-      name = '绝区零'
-      game_id = '8'
-    }
-
-    let mysApi = new MysApi('', '', { game: 'bbs' })
-    let res = await mysApi.getData('material', { game_id })
-    res = res?.data?.modules[0]?.exchange_group?.bonuses
-    if (!res || res.length == 0) return this.e.reply(`暂无《${name}》国际服前瞻直播兑换码`)
-
-    let codes = []
-    for (let i = 0; i < res.length; i++) {
-      if (!res[i].exchange_code) break
-      codes.push(res[i].exchange_code)
-    }
-
-    return this.replyCodeList(codes, gametype, 'hoyo', [
-      `《${name}》国际服前瞻直播兑换码：`
-    ], [
-      `兑换码使用网站：${url}`,
-      `可使用命令"${gametype}兑换码使用/兑换码兑换+(空格)+兑换码"进行兑换`,
-      '若兑换失败，请尝试刷新cookie或重新绑定cookie'
-    ])
   }
 
   /** 为同一用户、游戏、服务器和 UID 建立独立队列。 */
@@ -838,15 +795,9 @@ export class exchange extends plugin {
     if (!mysInfo) return true
 
     let mysApi = new MysApi(mysInfo.uid, mysInfo.ckInfo.ck, { game, device: mysInfo.ckUser.device })
+    if (!mysApi.supportsAccount()) return this.e.reply('仅支持国服 UID')
 
     if (pending) {
-      // server 由 MysApi.getServer() 推断，沿用 MysApi 的国服判断规则。
-      let region = /cn_|_cn/.test(mysApi.server) ? 'mys' : 'hoyo'
-      if (pending.region !== region) {
-        let requiredRegion = pending.region === 'mys' ? '国服' : '国际服'
-        return this.e.reply(`这批兑换码适用于${requiredRegion}，当前 UID ${mysInfo.uid} 的区服不匹配，请切换到对应区服的 UID 后再兑换`)
-      }
-
       try {
         submittedKey = `genshin:cdk:submitted:${batch[1]}:${game}:${mysApi.server}:${mysInfo.uid}`
         let claimed = await redis.set(submittedKey, '1', { NX: true, EX: PENDING_CODES_TTL })

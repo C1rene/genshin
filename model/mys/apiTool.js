@@ -1,3 +1,4 @@
+import { isDomesticContext, isDomesticUid } from './serverType.js'
 import crypto from 'crypto'
 import Cfg from '../Cfg.js'
 /**
@@ -21,7 +22,9 @@ export default class apiTool {
     this.api = Cfg.getConfig('api')
   }
 
-  getUrlMap = (data = {}) => {
+  getUrlMap = (data = {}, versions = Cfg.getMysVersions()) => {
+    if (!isDomesticContext(this.server, this.biz)) return {}
+    if (this.uid && !['bbs', 'all'].includes(this.game) && !isDomesticUid(this.uid, this.game)) return {}
     const productName = data?.productName || data?.deviceProfile?.deviceProduct || 'XQ-BC52_EEA'
     const deviceType = data?.deviceType || data?.deviceProfile?.deviceName || 'XQ-BC52'
     const modelName = data?.modelName || data?.deviceProfile?.deviceModel || 'XQ-BC52'
@@ -32,20 +35,10 @@ export default class apiTool {
     const deviceBrand = deviceInfo.split('/')[0]
     const deviceDisplay = deviceInfo.split('/')[3]
     let bbs_api = 'https://bbs-api.miyoushe.com/'
-    let bbs_api_os = 'https://bbs-api-os.hoyolab.com/'
     let pass_api = 'https://passport-api.miyoushe.com/'
-    let pass_api_os = 'https://passport-api-sg.hoyoverse.com/'
-    let account_api_os = 'https://api-account-os.hoyolab.com/'
-    let host, hostRecord, hostPublicData
-    if (/_cn/.test(this.biz) || /cn_|_cn/.test(this.server)) {
-      host = 'https://api-takumi.mihoyo.com/'
-      hostRecord = 'https://api-takumi-record.mihoyo.com/'
-      hostPublicData = 'https://public-data-api.mihoyo.com/'
-    } else {
-      host = 'https://sg-public-api.hoyolab.com/'
-      hostRecord = 'https://sg-act-public-api.hoyolab.com/'
-      hostPublicData = 'https://sg-public-data-api.hoyoverse.com/'
-    }
+    const host = 'https://api-takumi.mihoyo.com/'
+    const hostRecord = 'https://api-takumi-record.mihoyo.com/'
+    const hostPublicData = 'https://public-data-api.mihoyo.com/'
     let urlMap = {
       all: {
         createGeetest: {
@@ -142,7 +135,7 @@ export default class apiTool {
         deviceLogin: {
           url: `${bbs_api}apihub/api/deviceLogin`,
           body: {
-            app_version: '2.118.1',
+            app_version: versions.mysAppVersion,
             device_id: data.deviceId,
             device_name: `${deviceBrand} ${modelName}`,
             os_version: data.sdkVersion || '33',
@@ -153,7 +146,7 @@ export default class apiTool {
         saveDevice: {
           url: `${bbs_api}apihub/api/saveDevice`,
           body: {
-            app_version: '2.118.1',
+            app_version: versions.mysAppVersion,
             device_id: data.deviceId,
             device_name: `${deviceBrand} ${modelName}`,
             os_version: data.sdkVersion || '33',
@@ -164,22 +157,6 @@ export default class apiTool {
         UserGame: {
           url: `${host}binding/api/getUserGameRolesByCookie`,
           query: `game_biz=${this.biz}`
-        },
-        bbsGetCookie: {
-          url: `${host}auth/api/getCookieAccountInfoBySToken`,
-          query: `game_biz=${this.biz}`
-        },
-        qrCodeLogin: {
-          url: `${pass_api}account/ma-cn-passport/app/createQRLogin`,
-          body: {},
-          types: 'qrcode'
-        },
-        qrCodeQuery: {
-          url: `${pass_api}account/ma-cn-passport/app/queryQRLoginStatus`,
-          body: {
-            ticket: data.ticket
-          },
-          types: 'qrcode'
         },
         exchange: {
           url: `${pass_api}account/ma-cn-session/app/exchange`,
@@ -193,148 +170,66 @@ export default class apiTool {
           },
           types: 'exchange'
         },
-        material: {
-          url: `${bbs_api_os}community/painter/wapi/circle/channel/guide/material`,
-          query: `game_id=${data.game_id}`,
-          types: 'hoyocode'
-        },
-        ...(/_cn/.test(this.biz) || /cn_|_cn/.test(this.server) ? {
-          getFp: {
-            url: `${hostPublicData}device-fp/api/getFp`,
-            body: {
-              app_name: 'bbs_cn',
-              bbs_device_id: `${data.bbsDeviceId || this.uuid}`,
-              device_fp: data.seedFp || this.uuid.replace(/-/g, '').slice(0, 13),
-              device_id: data.fpDeviceId || this.uuid.replace(/-/g, '').slice(0, 16),
-              ext_fields: `{"proxyStatus":1,"isRoot":0,"romCapacity":"${data.romCapacity || '768'}","deviceName":"${modelName}","productName":"${productName}","romRemain":"${data.romRemain || '727'}","hostname":"BuildHost","screenSize":"${data.screenSize || '1096x2434'}","isTablet":0,"aaid":"${data.aaid || this.uuid}","model":"${modelName}","brand":"${deviceBrand}","hardware":"${data.hardware || 'qcom'}","deviceType":"${deviceType}","devId":"REL","serialNumber":"${data.serialNumber || 'unknown'}","sdCapacity":${data.sdCapacity || 224845},"buildTime":"${data.buildTime || '1692775759000'}","buildUser":"${data.buildUser || 'BuildUser'}","simState":1,"ramRemain":"${data.ramRemain || '218344'}","appUpdateTimeDiff":${data.appUpdateTimeDiff || 1740498108042},"deviceInfo":"${deviceInfo}","vaid":"${data.vaid || this.uuid}","buildType":"user","sdkVersion":"${data.sdkVersion || '33'}","ui_mode":"UI_MODE_TYPE_NORMAL","isMockLocation":0,"cpuType":"arm64-v8a","isAirMode":0,"ringMode":2,"chargeStatus":1,"manufacturer":"${deviceBrand}","emulatorStatus":0,"appMemory":"768","osVersion":"${osVersion}","vendor":"unknown","accelerometer":"${data.accelerometer || '-1.588236x6.8404818x6.999604'}","sdRemain":${data.sdRemain || 218214},"buildTags":"release-keys","packageName":"${data.packageName || 'com.mihoyo.hyperion'}","networkType":"WiFi","oaid":"${oaid}","debugStatus":1,"ramCapacity":"${data.ramCapacity || '224845'}","magnetometer":"${data.magnetometer || '-47.04375x51.3375x137.96251'}","display":"${deviceDisplay}","appInstallTimeDiff":${data.appInstallTimeDiff || 1740498108042},"packageVersion":"2.44.0","gyroscope":"${data.gyroscope || '-0.22601996x-0.09453133x0.09040799'}","batteryStatus":${data.batteryStatus || 88},"hasKeyboard":0,"board":"${board}"}`,
-              platform: '2',
-              seed_id: `${data.seedId || this.uuid}`,
-              seed_time: new Date().getTime() + ''
-            }
+        getFp: {
+          url: `${hostPublicData}device-fp/api/getFp`,
+          body: {
+            app_name: 'bbs_cn',
+            bbs_device_id: `${data.bbsDeviceId || this.uuid}`,
+            device_fp: data.seedFp || this.uuid.replace(/-/g, '').slice(0, 13),
+            device_id: data.fpDeviceId || this.uuid.replace(/-/g, '').slice(0, 16),
+            ext_fields: `{"proxyStatus":1,"isRoot":0,"romCapacity":"${data.romCapacity || '768'}","deviceName":"${modelName}","productName":"${productName}","romRemain":"${data.romRemain || '727'}","hostname":"BuildHost","screenSize":"${data.screenSize || '1096x2434'}","isTablet":0,"aaid":"${data.aaid || this.uuid}","model":"${modelName}","brand":"${deviceBrand}","hardware":"${data.hardware || 'qcom'}","deviceType":"${deviceType}","devId":"REL","serialNumber":"${data.serialNumber || 'unknown'}","sdCapacity":${data.sdCapacity || 224845},"buildTime":"${data.buildTime || '1692775759000'}","buildUser":"${data.buildUser || 'BuildUser'}","simState":1,"ramRemain":"${data.ramRemain || '218344'}","appUpdateTimeDiff":${data.appUpdateTimeDiff || 1740498108042},"deviceInfo":"${deviceInfo}","vaid":"${data.vaid || this.uuid}","buildType":"user","sdkVersion":"${data.sdkVersion || '33'}","ui_mode":"UI_MODE_TYPE_NORMAL","isMockLocation":0,"cpuType":"arm64-v8a","isAirMode":0,"ringMode":2,"chargeStatus":1,"manufacturer":"${deviceBrand}","emulatorStatus":0,"appMemory":"768","osVersion":"${osVersion}","vendor":"unknown","accelerometer":"${data.accelerometer || '-1.588236x6.8404818x6.999604'}","sdRemain":${data.sdRemain || 218214},"buildTags":"release-keys","packageName":"${data.packageName || 'com.mihoyo.hyperion'}","networkType":"WiFi","oaid":"${oaid}","debugStatus":1,"ramCapacity":"${data.ramCapacity || '224845'}","magnetometer":"${data.magnetometer || '-47.04375x51.3375x137.96251'}","display":"${deviceDisplay}","appInstallTimeDiff":${data.appInstallTimeDiff || 1740498108042},"packageVersion":"${versions.mysSdkVersion}","gyroscope":"${data.gyroscope || '-0.22601996x-0.09453133x0.09040799'}","batteryStatus":${data.batteryStatus || 88},"hasKeyboard":0,"board":"${board}"}`,
+            platform: '2',
+            seed_id: `${data.seedId || this.uuid}`,
+            seed_time: new Date().getTime() + ''
           }
-        } : {
-          getFp: {
-            url: `${hostPublicData}device-fp/api/getFp`,
-            body: {
-              app_name: 'bbs_oversea',
-              device_fp: data.seedFp || this.uuid.replace(/-/g, '').slice(0, 13),
-              device_id: data.fpDeviceId || this.uuid.replace(/-/g, '').slice(0, 16),
-              ext_fields: `{"proxyStatus":1,"isRoot":0,"romCapacity":"${data.romCapacity || '768'}","deviceName":"${modelName}","productName":"${productName}","romRemain":"${data.romRemain || '737'}","hostname":"BuildHost","screenSize":"${data.screenSize || '1096x2434'}","isTablet":0,"model":"${modelName}","brand":"${deviceBrand}","hardware":"${data.hardware || 'qcom'}","deviceType":"${deviceType}","devId":"REL","serialNumber":"${data.serialNumber || 'unknown'}","sdCapacity":${data.sdCapacity || 224845},"buildTime":"${data.buildTime || '1692775759000'}","buildUser":"${data.buildUser || 'BuildUser'}","simState":1,"ramRemain":"${data.ramRemain || '218355'}","appUpdateTimeDiff":${data.appUpdateTimeDiff || 1740498134990},"deviceInfo":"${deviceInfo}","buildType":"user","sdkVersion":"${data.sdkVersion || '33'}","ui_mode":"UI_MODE_TYPE_NORMAL","isMockLocation":0,"cpuType":"arm64-v8a","isAirMode":0,"ringMode":2,"app_set_id":"${data.appSetId || this.uuid}","chargeStatus":1,"manufacturer":"${deviceBrand}","emulatorStatus":0,"appMemory":"768","adid":"${data.adid || this.uuid}","osVersion":"${osVersion}","vendor":"unknown","accelerometer":"${data.accelerometer || '-0.6436693x5.510072x8.106883'}","sdRemain":${data.sdRemain || 218227},"buildTags":"release-keys","packageName":"${data.packageName || 'com.mihoyo.hoyolab'}","networkType":"WiFi","debugStatus":1,"ramCapacity":"${data.ramCapacity || '224845'}","magnetometer":"${data.magnetometer || '-46.143753x52.350002x141.54376'}","display":"${deviceDisplay}","appInstallTimeDiff":${data.appInstallTimeDiff || 1740498134990},"packageVersion":"2.44.0","gyroscope":"${data.gyroscope || '0.21242823x0.11484258x-0.09850194'}","batteryStatus":${data.batteryStatus || 88},"hasKeyboard":0,"board":"${board}"}`,
-              hoyolab_device_id: `${data.hoyolabDeviceId || data.bbsDeviceId || this.uuid}`,
-              platform: '2',
-              seed_id: `${data.seedId || this.uuid}`,
-              seed_time: new Date().getTime() + ''
-            }
-          }
-        })
+        }
       },
       gs: {
-        ...(['cn_gf01', 'cn_qd01'].includes(this.server) ? {
-          UserGame: {
-            url: `${host}binding/api/getUserGameRolesByCookie`,
-            query: `game_biz=hk4e_cn&region=${this.server}&game_uid=${this.uid}`
+        UserGame: {
+          url: `${host}binding/api/getUserGameRolesByCookie`,
+          query: `game_biz=hk4e_cn&region=${this.server}&game_uid=${this.uid}`
+        },
+        sign: {
+          url: `${host}event/luna/hk4e/sign`,// 国服原神签到
+          body: { act_id: 'e202311201442471', region: this.server, uid: this.uid, lang: 'zh-cn' },
+          types: 'sign'
+        },
+        sign_info: {
+          url: `${host}event/luna/hk4e/info`,
+          query: `lang=zh-cn&act_id=e202311201442471&region=${this.server}&uid=${this.uid}`,
+          types: 'sign'
+        },
+        sign_home: {
+          url: `${host}event/luna/hk4e/home`,
+          query: 'lang=zh-cn&act_id=e202311201442471',
+          types: 'sign'
+        },
+        exchange: {
+          url: `${pass_api}account/ma-cn-session/app/exchange`,
+          body: {
+            src_token: { token: data.token, token_type: 1 },
+            mid: data.mid,
+            dst_token_type: data.type
           },
-          sign: {
-            url: `${host}event/luna/hk4e/sign`,// 国服原神签到
-            body: { act_id: 'e202311201442471', region: this.server, uid: this.uid, lang: 'zh-cn' },
-            types: 'sign'
-          },
-          sign_info: {
-            url: `${host}event/luna/hk4e/info`,
-            query: `lang=zh-cn&act_id=e202311201442471&region=${this.server}&uid=${this.uid}`,
-            types: 'sign'
-          },
-          sign_home: {
-            url: `${host}event/luna/hk4e/home`,
-            query: 'lang=zh-cn&act_id=e202311201442471',
-            types: 'sign'
-          },
-          exchange: {
-            url: `${pass_api}account/ma-cn-session/app/exchange`,
-            body: {
-              src_token: { token: data.token, token_type: 1 },
-              mid: data.mid,
-              dst_token_type: data.type
-            },
-            types: 'exchange'
-          },
-          useCdk: {
-            url: 'https://hk4e-api.mihoyo.com/common/apicdkey/api/webExchangeCdkey',
-            query: `cdkey=${encodeURIComponent(data.cdk || '')}&game_biz=hk4e_cn&lang=zh-cn&region=${this.server}&uid=${this.uid}`
-          },
-          bbsGetCookie: {
-            url: `${host}auth/api/getCookieAccountInfoBySToken`,
-            query: 'game_biz=hk4e_cn',
-          },
-          getFp: {
-            url: `${hostPublicData}device-fp/api/getFp`,
-            body: {
-              app_name: 'bbs_cn',
-              bbs_device_id: `${data.bbsDeviceId || this.uuid}`,
-              device_fp: data.seedFp || this.uuid.replace(/-/g, '').slice(0, 13),
-              device_id: data.fpDeviceId || this.uuid.replace(/-/g, '').slice(0, 16),
-              ext_fields: `{"proxyStatus":1,"isRoot":0,"romCapacity":"${data.romCapacity || '768'}","deviceName":"${modelName}","productName":"${productName}","romRemain":"${data.romRemain || '727'}","hostname":"BuildHost","screenSize":"${data.screenSize || '1096x2434'}","isTablet":0,"aaid":"${data.aaid || this.uuid}","model":"${modelName}","brand":"${deviceBrand}","hardware":"${data.hardware || 'qcom'}","deviceType":"${deviceType}","devId":"REL","serialNumber":"${data.serialNumber || 'unknown'}","sdCapacity":${data.sdCapacity || 224845},"buildTime":"${data.buildTime || '1692775759000'}","buildUser":"${data.buildUser || 'BuildUser'}","simState":1,"ramRemain":"${data.ramRemain || '218344'}","appUpdateTimeDiff":${data.appUpdateTimeDiff || 1740498108042},"deviceInfo":"${deviceInfo}","vaid":"${data.vaid || this.uuid}","buildType":"user","sdkVersion":"${data.sdkVersion || '33'}","ui_mode":"UI_MODE_TYPE_NORMAL","isMockLocation":0,"cpuType":"arm64-v8a","isAirMode":0,"ringMode":2,"chargeStatus":1,"manufacturer":"${deviceBrand}","emulatorStatus":0,"appMemory":"768","osVersion":"${osVersion}","vendor":"unknown","accelerometer":"${data.accelerometer || '-1.588236x6.8404818x6.999604'}","sdRemain":${data.sdRemain || 218214},"buildTags":"release-keys","packageName":"${data.packageName || 'com.mihoyo.hyperion'}","networkType":"WiFi","oaid":"${oaid}","debugStatus":1,"ramCapacity":"${data.ramCapacity || '224845'}","magnetometer":"${data.magnetometer || '-47.04375x51.3375x137.96251'}","display":"${deviceDisplay}","appInstallTimeDiff":${data.appInstallTimeDiff || 1740498108042},"packageVersion":"2.44.0","gyroscope":"${data.gyroscope || '-0.22601996x-0.09453133x0.09040799'}","batteryStatus":${data.batteryStatus || 88},"hasKeyboard":0,"board":"${board}"}`,
-              platform: '2',
-              seed_id: `${data.seedId || this.uuid}`,
-              seed_time: new Date().getTime() + ''
-            }
+          types: 'exchange'
+        },
+        useCdk: {
+          url: 'https://hk4e-api.mihoyo.com/common/apicdkey/api/webExchangeCdkey',
+          query: `cdkey=${encodeURIComponent(data.cdk || '')}&game_biz=hk4e_cn&lang=zh-cn&region=${this.server}&uid=${this.uid}`
+        },
+        getFp: {
+          url: `${hostPublicData}device-fp/api/getFp`,
+          body: {
+            app_name: 'bbs_cn',
+            bbs_device_id: `${data.bbsDeviceId || this.uuid}`,
+            device_fp: data.seedFp || this.uuid.replace(/-/g, '').slice(0, 13),
+            device_id: data.fpDeviceId || this.uuid.replace(/-/g, '').slice(0, 16),
+            ext_fields: `{"proxyStatus":1,"isRoot":0,"romCapacity":"${data.romCapacity || '768'}","deviceName":"${modelName}","productName":"${productName}","romRemain":"${data.romRemain || '727'}","hostname":"BuildHost","screenSize":"${data.screenSize || '1096x2434'}","isTablet":0,"aaid":"${data.aaid || this.uuid}","model":"${modelName}","brand":"${deviceBrand}","hardware":"${data.hardware || 'qcom'}","deviceType":"${deviceType}","devId":"REL","serialNumber":"${data.serialNumber || 'unknown'}","sdCapacity":${data.sdCapacity || 224845},"buildTime":"${data.buildTime || '1692775759000'}","buildUser":"${data.buildUser || 'BuildUser'}","simState":1,"ramRemain":"${data.ramRemain || '218344'}","appUpdateTimeDiff":${data.appUpdateTimeDiff || 1740498108042},"deviceInfo":"${deviceInfo}","vaid":"${data.vaid || this.uuid}","buildType":"user","sdkVersion":"${data.sdkVersion || '33'}","ui_mode":"UI_MODE_TYPE_NORMAL","isMockLocation":0,"cpuType":"arm64-v8a","isAirMode":0,"ringMode":2,"chargeStatus":1,"manufacturer":"${deviceBrand}","emulatorStatus":0,"appMemory":"768","osVersion":"${osVersion}","vendor":"unknown","accelerometer":"${data.accelerometer || '-1.588236x6.8404818x6.999604'}","sdRemain":${data.sdRemain || 218214},"buildTags":"release-keys","packageName":"${data.packageName || 'com.mihoyo.hyperion'}","networkType":"WiFi","oaid":"${oaid}","debugStatus":1,"ramCapacity":"${data.ramCapacity || '224845'}","magnetometer":"${data.magnetometer || '-47.04375x51.3375x137.96251'}","display":"${deviceDisplay}","appInstallTimeDiff":${data.appInstallTimeDiff || 1740498108042},"packageVersion":"${versions.mysSdkVersion}","gyroscope":"${data.gyroscope || '-0.22601996x-0.09453133x0.09040799'}","batteryStatus":${data.batteryStatus || 88},"hasKeyboard":0,"board":"${board}"}`,
+            platform: '2',
+            seed_id: `${data.seedId || this.uuid}`,
+            seed_time: new Date().getTime() + ''
           }
-        } : {
-          UserGame: {
-            url: `${host}binding/api/getUserGameRolesByCookie`,
-            query: `game_biz=hk4e_global&region=${this.server}&game_uid=${this.uid}`
-          },
-          sign: {
-            url: `${hostRecord}event/sol/sign`,// 国际服原神签到
-            body: { act_id: 'e202102251931481', lang: 'zh-cn' },
-            types: 'sign'
-          },
-          sign_info: {
-            url: `${hostRecord}event/sol/info`,
-            query: 'lang=zh-cn&act_id=e202102251931481',
-            types: 'sign'
-          },
-          sign_home: {
-            url: `${hostRecord}event/sol/home`,
-            query: 'lang=zh-cn&act_id=e202102251931481',
-            types: 'sign'
-          },
-          getBySToken: {
-            url: `${pass_api_os}account/ma-passport/token/getBySToken?lrsag=1`,
-            body: { dst_token_types: [2, 4] },
-            types: 'getBySToken'
-          },
-          useCdk: {
-            url: 'https://public-operation-hk4e.hoyolab.com/common/apicdkey/api/webExchangeCdkeyHyl',
-            query: `cdkey=${encodeURIComponent(data.cdk || '')}&game_biz=hk4e_global&lang=zh-cn&region=${this.server}&t=${Date.now()}&uid=${this.uid}`
-          },
-          AuthKeyByCookieToken: {
-            url: `${account_api_os}binding/api/genAuthKeyByCookieToken`,
-            body: {
-              auth_appid: 'webview_gacha',
-              game_biz: 'hk4e_global',
-              game_uid: this.uid,
-              region: this.server
-            }
-          },
-          bbsGetCookie: {
-            url: `${host}auth/api/getCookieAccountInfoBySToken`,
-            query: 'game_biz=hk4e_global',
-          },
-          getFp: {
-            url: `${hostPublicData}device-fp/api/getFp`,
-            body: {
-              app_name: 'bbs_oversea',
-              device_fp: data.seedFp || this.uuid.replace(/-/g, '').slice(0, 13),
-              device_id: data.fpDeviceId || this.uuid.replace(/-/g, '').slice(0, 16),
-              ext_fields: `{"proxyStatus":1,"isRoot":0,"romCapacity":"${data.romCapacity || '768'}","deviceName":"${modelName}","productName":"${productName}","romRemain":"${data.romRemain || '737'}","hostname":"BuildHost","screenSize":"${data.screenSize || '1096x2434'}","isTablet":0,"model":"${modelName}","brand":"${deviceBrand}","hardware":"${data.hardware || 'qcom'}","deviceType":"${deviceType}","devId":"REL","serialNumber":"${data.serialNumber || 'unknown'}","sdCapacity":${data.sdCapacity || 224845},"buildTime":"${data.buildTime || '1692775759000'}","buildUser":"${data.buildUser || 'BuildUser'}","simState":1,"ramRemain":"${data.ramRemain || '218355'}","appUpdateTimeDiff":${data.appUpdateTimeDiff || 1740498134990},"deviceInfo":"${deviceInfo}","buildType":"user","sdkVersion":"${data.sdkVersion || '33'}","ui_mode":"UI_MODE_TYPE_NORMAL","isMockLocation":0,"cpuType":"arm64-v8a","isAirMode":0,"ringMode":2,"app_set_id":"${data.appSetId || this.uuid}","chargeStatus":1,"manufacturer":"${deviceBrand}","emulatorStatus":0,"appMemory":"768","adid":"${data.adid || this.uuid}","osVersion":"${osVersion}","vendor":"unknown","accelerometer":"${data.accelerometer || '-0.6436693x5.510072x8.106883'}","sdRemain":${data.sdRemain || 218227},"buildTags":"release-keys","packageName":"${data.packageName || 'com.mihoyo.hoyolab'}","networkType":"WiFi","debugStatus":1,"ramCapacity":"${data.ramCapacity || '224845'}","magnetometer":"${data.magnetometer || '-46.143753x52.350002x141.54376'}","display":"${deviceDisplay}","appInstallTimeDiff":${data.appInstallTimeDiff || 1740498134990},"packageVersion":"2.44.0","gyroscope":"${data.gyroscope || '0.21242823x0.11484258x-0.09850194'}","batteryStatus":${data.batteryStatus || 88},"hasKeyboard":0,"board":"${board}"}`,
-              hoyolab_device_id: `${data.hoyolabDeviceId || data.bbsDeviceId || this.uuid}`,
-              platform: '2',
-              seed_id: `${data.seedId || this.uuid}`,
-              seed_time: new Date().getTime() + ''
-            }
-          }
-        }),
+        },
         /** 首页宝箱 */
         index: {
           url: `${hostRecord}game_record/app/genshin/api/index`,
@@ -391,10 +286,6 @@ export default class apiTool {
           url: `${host}event/e20200928calculate/v3/batch_compute`,
           body: data.body
         },
-        computeList: {
-          url: `${host}event/e20200928calculate/v1/${data.type || 'avatar'}/list`,
-          body: data.body
-        },
         blueprintCompute: {
           url: `${host}event/e20200928calculate/v1/furniture/compute`,
           body: data.body
@@ -432,7 +323,7 @@ export default class apiTool {
         deviceLogin: {
           url: `${bbs_api}apihub/api/deviceLogin`,
           body: {
-            app_version: '2.118.1',
+            app_version: versions.mysAppVersion,
             device_id: data.deviceId,
             device_name: `${deviceBrand} ${modelName}`,
             os_version: data.sdkVersion || '33',
@@ -443,115 +334,57 @@ export default class apiTool {
         saveDevice: {
           url: `${bbs_api}apihub/api/saveDevice`,
           body: {
-            app_version: '2.118.1',
+            app_version: versions.mysAppVersion,
             device_id: data.deviceId,
             device_name: `${deviceBrand} ${modelName}`,
             os_version: data.sdkVersion || '33',
             platform: 'Android',
             registration_id: data.registrationId || this.generateSeed(19)
           }
-        },
-        AuthKey: {
-          url: `${host}binding/api/genAuthKey`,
-          body: {
-            auth_appid: 'webview_gacha',
-            game_biz: 'hk4e_cn',
-            game_uid: this.uid,
-            region: this.server
-          },
-          types: 'authkey'
         }
       },
       sr: {
-        ...(['prod_gf_cn', 'prod_qd_cn'].includes(this.server) ? {
-          UserGame: {
-            url: `${host}binding/api/getUserGameRolesByCookie`,
-            query: `game_biz=hkrpg_cn&region=${this.server}&game_uid=${this.uid}`
+        UserGame: {
+          url: `${host}binding/api/getUserGameRolesByCookie`,
+          query: `game_biz=hkrpg_cn&region=${this.server}&game_uid=${this.uid}`
+        },
+        sign: {
+          url: `${host}event/luna/hkrpg/sign`,// 国服星铁签到
+          body: { act_id: 'e202304121516551', region: this.server, uid: this.uid, lang: 'zh-cn' },
+          types: 'sign'
+        },
+        sign_info: {
+          url: `${host}event/luna/hkrpg/info`,
+          query: `lang=zh-cn&act_id=e202304121516551&region=${this.server}&uid=${this.uid}`,
+          types: 'sign'
+        },
+        sign_home: {
+          url: `${host}event/luna/hkrpg/home`,
+          query: 'lang=zh-cn&act_id=e202304121516551',
+          types: 'sign'
+        },
+        exchange: {
+          url: `${pass_api}account/ma-cn-session/app/exchange`,
+          body: {
+            src_token: { token: data.token, token_type: 1 },
+            mid: data.mid,
+            dst_token_type: data.type
           },
-          sign: {
-            url: `${host}event/luna/hkrpg/sign`,// 国服星铁签到
-            body: { act_id: 'e202304121516551', region: this.server, uid: this.uid, lang: 'zh-cn' },
-            types: 'sign'
-          },
-          sign_info: {
-            url: `${host}event/luna/hkrpg/info`,
-            query: `lang=zh-cn&act_id=e202304121516551&region=${this.server}&uid=${this.uid}`,
-            types: 'sign'
-          },
-          sign_home: {
-            url: `${host}event/luna/hkrpg/home`,
-            query: 'lang=zh-cn&act_id=e202304121516551',
-            types: 'sign'
-          },
-          exchange: {
-            url: `${pass_api}account/ma-cn-session/app/exchange`,
-            body: {
-              src_token: { token: data.token, token_type: 1 },
-              mid: data.mid,
-              dst_token_type: data.type
-            },
-            types: 'exchange'
-          },
-          bbsGetCookie: {
-            url: `${host}auth/api/getCookieAccountInfoBySToken`,
-            query: 'game_biz=hkrpg_cn',
-          },
-          getFp: {
-            url: `${hostPublicData}device-fp/api/getFp`,
-            body: {
-              app_name: 'bbs_cn',
-              bbs_device_id: `${data.bbsDeviceId || this.uuid}`,
-              device_fp: data.seedFp || this.uuid.replace(/-/g, '').slice(0, 13),
-              device_id: data.fpDeviceId || this.uuid.replace(/-/g, '').slice(0, 16),
-              ext_fields: `{"proxyStatus":1,"isRoot":0,"romCapacity":"${data.romCapacity || '768'}","deviceName":"${modelName}","productName":"${productName}","romRemain":"${data.romRemain || '727'}","hostname":"BuildHost","screenSize":"${data.screenSize || '1096x2434'}","isTablet":0,"aaid":"${data.aaid || this.uuid}","model":"${modelName}","brand":"${deviceBrand}","hardware":"${data.hardware || 'qcom'}","deviceType":"${deviceType}","devId":"REL","serialNumber":"${data.serialNumber || 'unknown'}","sdCapacity":${data.sdCapacity || 224845},"buildTime":"${data.buildTime || '1692775759000'}","buildUser":"${data.buildUser || 'BuildUser'}","simState":1,"ramRemain":"${data.ramRemain || '218344'}","appUpdateTimeDiff":${data.appUpdateTimeDiff || 1740498108042},"deviceInfo":"${deviceInfo}","vaid":"${data.vaid || this.uuid}","buildType":"user","sdkVersion":"${data.sdkVersion || '33'}","ui_mode":"UI_MODE_TYPE_NORMAL","isMockLocation":0,"cpuType":"arm64-v8a","isAirMode":0,"ringMode":2,"chargeStatus":1,"manufacturer":"${deviceBrand}","emulatorStatus":0,"appMemory":"768","osVersion":"${osVersion}","vendor":"unknown","accelerometer":"${data.accelerometer || '-1.588236x6.8404818x6.999604'}","sdRemain":${data.sdRemain || 218214},"buildTags":"release-keys","packageName":"${data.packageName || 'com.mihoyo.hyperion'}","networkType":"WiFi","oaid":"${oaid}","debugStatus":1,"ramCapacity":"${data.ramCapacity || '224845'}","magnetometer":"${data.magnetometer || '-47.04375x51.3375x137.96251'}","display":"${deviceDisplay}","appInstallTimeDiff":${data.appInstallTimeDiff || 1740498108042},"packageVersion":"2.44.0","gyroscope":"${data.gyroscope || '-0.22601996x-0.09453133x0.09040799'}","batteryStatus":${data.batteryStatus || 88},"hasKeyboard":0,"board":"${board}"}`,
-              platform: '2',
-              seed_id: `${data.seedId || this.uuid}`,
-              seed_time: new Date().getTime() + ''
-            }
+          types: 'exchange'
+        },
+        getFp: {
+          url: `${hostPublicData}device-fp/api/getFp`,
+          body: {
+            app_name: 'bbs_cn',
+            bbs_device_id: `${data.bbsDeviceId || this.uuid}`,
+            device_fp: data.seedFp || this.uuid.replace(/-/g, '').slice(0, 13),
+            device_id: data.fpDeviceId || this.uuid.replace(/-/g, '').slice(0, 16),
+            ext_fields: `{"proxyStatus":1,"isRoot":0,"romCapacity":"${data.romCapacity || '768'}","deviceName":"${modelName}","productName":"${productName}","romRemain":"${data.romRemain || '727'}","hostname":"BuildHost","screenSize":"${data.screenSize || '1096x2434'}","isTablet":0,"aaid":"${data.aaid || this.uuid}","model":"${modelName}","brand":"${deviceBrand}","hardware":"${data.hardware || 'qcom'}","deviceType":"${deviceType}","devId":"REL","serialNumber":"${data.serialNumber || 'unknown'}","sdCapacity":${data.sdCapacity || 224845},"buildTime":"${data.buildTime || '1692775759000'}","buildUser":"${data.buildUser || 'BuildUser'}","simState":1,"ramRemain":"${data.ramRemain || '218344'}","appUpdateTimeDiff":${data.appUpdateTimeDiff || 1740498108042},"deviceInfo":"${deviceInfo}","vaid":"${data.vaid || this.uuid}","buildType":"user","sdkVersion":"${data.sdkVersion || '33'}","ui_mode":"UI_MODE_TYPE_NORMAL","isMockLocation":0,"cpuType":"arm64-v8a","isAirMode":0,"ringMode":2,"chargeStatus":1,"manufacturer":"${deviceBrand}","emulatorStatus":0,"appMemory":"768","osVersion":"${osVersion}","vendor":"unknown","accelerometer":"${data.accelerometer || '-1.588236x6.8404818x6.999604'}","sdRemain":${data.sdRemain || 218214},"buildTags":"release-keys","packageName":"${data.packageName || 'com.mihoyo.hyperion'}","networkType":"WiFi","oaid":"${oaid}","debugStatus":1,"ramCapacity":"${data.ramCapacity || '224845'}","magnetometer":"${data.magnetometer || '-47.04375x51.3375x137.96251'}","display":"${deviceDisplay}","appInstallTimeDiff":${data.appInstallTimeDiff || 1740498108042},"packageVersion":"${versions.mysSdkVersion}","gyroscope":"${data.gyroscope || '-0.22601996x-0.09453133x0.09040799'}","batteryStatus":${data.batteryStatus || 88},"hasKeyboard":0,"board":"${board}"}`,
+            platform: '2',
+            seed_id: `${data.seedId || this.uuid}`,
+            seed_time: new Date().getTime() + ''
           }
-        } : {
-          UserGame: {
-            url: `${host}binding/api/getUserGameRolesByCookie`,
-            query: `game_biz=hkrpg_global&region=${this.server}&game_uid=${this.uid}`
-          },
-          sign: {
-            url: `${hostRecord}event/luna/hkrpg/os/sign`,// 国际服星铁签到
-            body: { act_id: 'e202303301540311', lang: 'zh-cn' },
-            types: 'sign'
-          },
-          sign_info: {
-            url: `${hostRecord}event/luna/hkrpg/os/info`,
-            query: 'lang=zh-cn&act_id=e202303301540311',
-            types: 'sign'
-          },
-          sign_home: {
-            url: `${hostRecord}event/luna/hkrpg/os/home`,
-            query: 'lang=zh-cn&act_id=e202303301540311',
-            types: 'sign'
-          },
-          getBySToken: {
-            url: `${pass_api_os}account/ma-passport/token/getBySToken?lrsag=1`,
-            body: { dst_token_types: [2, 4] },
-            types: 'getBySToken'
-          },
-          bbsGetCookie: {
-            url: `${host}auth/api/getCookieAccountInfoBySToken`,
-            query: 'game_biz=hkrpg_global',
-          },
-          getFp: {
-            url: `${hostPublicData}device-fp/api/getFp`,
-            body: {
-              app_name: 'bbs_oversea',
-              device_fp: data.seedFp || this.uuid.replace(/-/g, '').slice(0, 13),
-              device_id: data.fpDeviceId || this.uuid.replace(/-/g, '').slice(0, 16),
-              ext_fields: `{"proxyStatus":1,"isRoot":0,"romCapacity":"${data.romCapacity || '768'}","deviceName":"${modelName}","productName":"${productName}","romRemain":"${data.romRemain || '737'}","hostname":"BuildHost","screenSize":"${data.screenSize || '1096x2434'}","isTablet":0,"model":"${modelName}","brand":"${deviceBrand}","hardware":"${data.hardware || 'qcom'}","deviceType":"${deviceType}","devId":"REL","serialNumber":"${data.serialNumber || 'unknown'}","sdCapacity":${data.sdCapacity || 224845},"buildTime":"${data.buildTime || '1692775759000'}","buildUser":"${data.buildUser || 'BuildUser'}","simState":1,"ramRemain":"${data.ramRemain || '218355'}","appUpdateTimeDiff":${data.appUpdateTimeDiff || 1740498134990},"deviceInfo":"${deviceInfo}","buildType":"user","sdkVersion":"${data.sdkVersion || '33'}","ui_mode":"UI_MODE_TYPE_NORMAL","isMockLocation":0,"cpuType":"arm64-v8a","isAirMode":0,"ringMode":2,"app_set_id":"${data.appSetId || this.uuid}","chargeStatus":1,"manufacturer":"${deviceBrand}","emulatorStatus":0,"appMemory":"768","adid":"${data.adid || this.uuid}","osVersion":"${osVersion}","vendor":"unknown","accelerometer":"${data.accelerometer || '-0.6436693x5.510072x8.106883'}","sdRemain":${data.sdRemain || 218227},"buildTags":"release-keys","packageName":"${data.packageName || 'com.mihoyo.hoyolab'}","networkType":"WiFi","debugStatus":1,"ramCapacity":"${data.ramCapacity || '224845'}","magnetometer":"${data.magnetometer || '-46.143753x52.350002x141.54376'}","display":"${deviceDisplay}","appInstallTimeDiff":${data.appInstallTimeDiff || 1740498134990},"packageVersion":"2.44.0","gyroscope":"${data.gyroscope || '0.21242823x0.11484258x-0.09850194'}","batteryStatus":${data.batteryStatus || 88},"hasKeyboard":0,"board":"${board}"}`,
-              hoyolab_device_id: `${data.hoyolabDeviceId || data.bbsDeviceId || this.uuid}`,
-              platform: '2',
-              seed_id: `${data.seedId || this.uuid}`,
-              seed_time: new Date().getTime() + ''
-            }
-          }
-        }),
+        },
         /** 首页宝箱 */
         index: {
           url: `${hostRecord}game_record/app/hkrpg/api/index`,
@@ -652,7 +485,7 @@ export default class apiTool {
         deviceLogin: {
           url: `${bbs_api}apihub/api/deviceLogin`,
           body: {
-            app_version: '2.118.1',
+            app_version: versions.mysAppVersion,
             device_id: data.deviceId,
             device_name: `${deviceBrand} ${modelName}`,
             os_version: data.sdkVersion || '33',
@@ -663,7 +496,7 @@ export default class apiTool {
         saveDevice: {
           url: `${bbs_api}apihub/api/saveDevice`,
           body: {
-            app_version: '2.118.1',
+            app_version: versions.mysAppVersion,
             device_id: data.deviceId,
             device_name: `${deviceBrand} ${modelName}`,
             os_version: data.sdkVersion || '33',
@@ -673,103 +506,51 @@ export default class apiTool {
         }
       },
       zzz: {
-        ...(['prod_gf_cn'].includes(this.server) ? {
-          UserGame: {
-            url: `${host}binding/api/getUserGameRolesByCookie`,
-            query: `game_biz=nap_cn&region=${this.server}&game_uid=${this.uid}`
+        UserGame: {
+          url: `${host}binding/api/getUserGameRolesByCookie`,
+          query: `game_biz=nap_cn&region=${this.server}&game_uid=${this.uid}`
+        },
+        sign: {
+          url: `${host}event/luna/zzz/sign`,// 国服绝区零签到
+          body: { act_id: 'e202406242138391', region: this.server, uid: this.uid, lang: 'zh-cn' },
+          types: 'sign'
+        },
+        sign_info: {
+          url: `${host}event/luna/zzz/info`,
+          query: `lang=zh-cn&act_id=e202406242138391&region=${this.server}&uid=${this.uid}`,
+          types: 'sign'
+        },
+        sign_home: {
+          url: `${host}event/luna/zzz/home`,
+          query: 'lang=zh-cn&act_id=e202406242138391',
+          types: 'sign'
+        },
+        exchange: {
+          url: `${pass_api}account/ma-cn-session/app/exchange`,
+          body: {
+            src_token: { token: data.token, token_type: 1 },
+            mid: data.mid,
+            dst_token_type: data.type
           },
-          sign: {
-            url: `${host}event/luna/zzz/sign`,// 国服绝区零签到
-            body: { act_id: 'e202406242138391', region: this.server, uid: this.uid, lang: 'zh-cn' },
-            types: 'sign'
-          },
-          sign_info: {
-            url: `${host}event/luna/zzz/info`,
-            query: `lang=zh-cn&act_id=e202406242138391&region=${this.server}&uid=${this.uid}`,
-            types: 'sign'
-          },
-          sign_home: {
-            url: `${host}event/luna/zzz/home`,
-            query: 'lang=zh-cn&act_id=e202406242138391',
-            types: 'sign'
-          },
-          exchange: {
-            url: `${pass_api}account/ma-cn-session/app/exchange`,
-            body: {
-              src_token: { token: data.token, token_type: 1 },
-              mid: data.mid,
-              dst_token_type: data.type
-            },
-            types: 'exchange'
-          },
-          useCdk: {
-            url: 'https://public-operation-nap.mihoyo.com/common/apicdkey/api/webExchangeCdkey',
-            query: `cdkey=${encodeURIComponent(data.cdk || '')}&game_biz=nap_cn&lang=zh-cn&region=${this.server}&uid=${this.uid}`
-          },
-          bbsGetCookie: {
-            url: `${host}auth/api/getCookieAccountInfoBySToken`,
-            query: 'game_biz=nap_cn',
-          },
-          getFp: {
-            url: `${hostPublicData}device-fp/api/getFp`,
-            body: {
-              app_name: 'bbs_cn',
-              bbs_device_id: `${data.bbsDeviceId || this.uuid}`,
-              device_fp: data.seedFp || this.uuid.replace(/-/g, '').slice(0, 13),
-              device_id: data.fpDeviceId || this.uuid.replace(/-/g, '').slice(0, 16),
-              ext_fields: `{"proxyStatus":1,"isRoot":0,"romCapacity":"${data.romCapacity || '768'}","deviceName":"${modelName}","productName":"${productName}","romRemain":"${data.romRemain || '727'}","hostname":"BuildHost","screenSize":"${data.screenSize || '1096x2434'}","isTablet":0,"aaid":"${data.aaid || this.uuid}","model":"${modelName}","brand":"${deviceBrand}","hardware":"${data.hardware || 'qcom'}","deviceType":"${deviceType}","devId":"REL","serialNumber":"${data.serialNumber || 'unknown'}","sdCapacity":${data.sdCapacity || 224845},"buildTime":"${data.buildTime || '1692775759000'}","buildUser":"${data.buildUser || 'BuildUser'}","simState":1,"ramRemain":"${data.ramRemain || '218344'}","appUpdateTimeDiff":${data.appUpdateTimeDiff || 1740498108042},"deviceInfo":"${deviceInfo}","vaid":"${data.vaid || this.uuid}","buildType":"user","sdkVersion":"${data.sdkVersion || '33'}","ui_mode":"UI_MODE_TYPE_NORMAL","isMockLocation":0,"cpuType":"arm64-v8a","isAirMode":0,"ringMode":2,"chargeStatus":1,"manufacturer":"${deviceBrand}","emulatorStatus":0,"appMemory":"768","osVersion":"${osVersion}","vendor":"unknown","accelerometer":"${data.accelerometer || '-1.588236x6.8404818x6.999604'}","sdRemain":${data.sdRemain || 218214},"buildTags":"release-keys","packageName":"${data.packageName || 'com.mihoyo.hyperion'}","networkType":"WiFi","oaid":"${oaid}","debugStatus":1,"ramCapacity":"${data.ramCapacity || '224845'}","magnetometer":"${data.magnetometer || '-47.04375x51.3375x137.96251'}","display":"${deviceDisplay}","appInstallTimeDiff":${data.appInstallTimeDiff || 1740498108042},"packageVersion":"2.44.0","gyroscope":"${data.gyroscope || '-0.22601996x-0.09453133x0.09040799'}","batteryStatus":${data.batteryStatus || 88},"hasKeyboard":0,"board":"${board}"}`,
-              platform: '2',
-              seed_id: `${data.seedId || this.uuid}`,
-              seed_time: new Date().getTime() + ''
-            }
+          types: 'exchange'
+        },
+        useCdk: {
+          url: 'https://public-operation-nap.mihoyo.com/common/apicdkey/api/webExchangeCdkey',
+          query: `cdkey=${encodeURIComponent(data.cdk || '')}&game_biz=nap_cn&lang=zh-cn&region=${this.server}&uid=${this.uid}`
+        },
+        getFp: {
+          url: `${hostPublicData}device-fp/api/getFp`,
+          body: {
+            app_name: 'bbs_cn',
+            bbs_device_id: `${data.bbsDeviceId || this.uuid}`,
+            device_fp: data.seedFp || this.uuid.replace(/-/g, '').slice(0, 13),
+            device_id: data.fpDeviceId || this.uuid.replace(/-/g, '').slice(0, 16),
+            ext_fields: `{"proxyStatus":1,"isRoot":0,"romCapacity":"${data.romCapacity || '768'}","deviceName":"${modelName}","productName":"${productName}","romRemain":"${data.romRemain || '727'}","hostname":"BuildHost","screenSize":"${data.screenSize || '1096x2434'}","isTablet":0,"aaid":"${data.aaid || this.uuid}","model":"${modelName}","brand":"${deviceBrand}","hardware":"${data.hardware || 'qcom'}","deviceType":"${deviceType}","devId":"REL","serialNumber":"${data.serialNumber || 'unknown'}","sdCapacity":${data.sdCapacity || 224845},"buildTime":"${data.buildTime || '1692775759000'}","buildUser":"${data.buildUser || 'BuildUser'}","simState":1,"ramRemain":"${data.ramRemain || '218344'}","appUpdateTimeDiff":${data.appUpdateTimeDiff || 1740498108042},"deviceInfo":"${deviceInfo}","vaid":"${data.vaid || this.uuid}","buildType":"user","sdkVersion":"${data.sdkVersion || '33'}","ui_mode":"UI_MODE_TYPE_NORMAL","isMockLocation":0,"cpuType":"arm64-v8a","isAirMode":0,"ringMode":2,"chargeStatus":1,"manufacturer":"${deviceBrand}","emulatorStatus":0,"appMemory":"768","osVersion":"${osVersion}","vendor":"unknown","accelerometer":"${data.accelerometer || '-1.588236x6.8404818x6.999604'}","sdRemain":${data.sdRemain || 218214},"buildTags":"release-keys","packageName":"${data.packageName || 'com.mihoyo.hyperion'}","networkType":"WiFi","oaid":"${oaid}","debugStatus":1,"ramCapacity":"${data.ramCapacity || '224845'}","magnetometer":"${data.magnetometer || '-47.04375x51.3375x137.96251'}","display":"${deviceDisplay}","appInstallTimeDiff":${data.appInstallTimeDiff || 1740498108042},"packageVersion":"${versions.mysSdkVersion}","gyroscope":"${data.gyroscope || '-0.22601996x-0.09453133x0.09040799'}","batteryStatus":${data.batteryStatus || 88},"hasKeyboard":0,"board":"${board}"}`,
+            platform: '2',
+            seed_id: `${data.seedId || this.uuid}`,
+            seed_time: new Date().getTime() + ''
           }
-        } : {
-          UserGame: {
-            url: `${host}binding/api/getUserGameRolesByCookie`,
-            query: `game_biz=nap_global&region=${this.server}&game_uid=${this.uid}`
-          },
-          sign: {
-            url: `${hostRecord}event/luna/zzz/os/sign`,// 国际服绝区零签到
-            body: { act_id: 'e202406031448091', lang: 'zh-cn' },
-            types: 'sign'
-          },
-          sign_info: {
-            url: `${hostRecord}event/luna/zzz/os/info`,
-            query: 'lang=zh-cn&act_id=e202406031448091',
-            types: 'sign'
-          },
-          sign_home: {
-            url: `${hostRecord}event/luna/zzz/os/home`,
-            query: 'lang=zh-cn&act_id=e202406031448091',
-            types: 'sign'
-          },
-          getBySToken: {
-            url: `${pass_api_os}account/ma-passport/token/getBySToken?lrsag=1`,
-            body: { dst_token_types: [2, 4] },
-            types: 'getBySToken'
-          },
-          useCdk: {
-            url: 'https://public-operation-nap.hoyolab.com/common/apicdkey/api/webExchangeCdkeyHyl',
-            query: `cdkey=${encodeURIComponent(data.cdk || '')}&game_biz=nap_global&lang=zh-cn&region=${this.server}&t=${Date.now()}&uid=${this.uid}`
-          },
-          bbsGetCookie: {
-            url: `${host}auth/api/getCookieAccountInfoBySToken`,
-            query: 'game_biz=nap_global',
-          },
-          getFp: {
-            url: `${hostPublicData}device-fp/api/getFp`,
-            body: {
-              app_name: 'bbs_oversea',
-              device_fp: data.seedFp || this.uuid.replace(/-/g, '').slice(0, 13),
-              device_id: data.fpDeviceId || this.uuid.replace(/-/g, '').slice(0, 16),
-              ext_fields: `{"proxyStatus":1,"isRoot":0,"romCapacity":"${data.romCapacity || '768'}","deviceName":"${modelName}","productName":"${productName}","romRemain":"${data.romRemain || '737'}","hostname":"BuildHost","screenSize":"${data.screenSize || '1096x2434'}","isTablet":0,"model":"${modelName}","brand":"${deviceBrand}","hardware":"${data.hardware || 'qcom'}","deviceType":"${deviceType}","devId":"REL","serialNumber":"${data.serialNumber || 'unknown'}","sdCapacity":${data.sdCapacity || 224845},"buildTime":"${data.buildTime || '1692775759000'}","buildUser":"${data.buildUser || 'BuildUser'}","simState":1,"ramRemain":"${data.ramRemain || '218355'}","appUpdateTimeDiff":${data.appUpdateTimeDiff || 1740498134990},"deviceInfo":"${deviceInfo}","buildType":"user","sdkVersion":"${data.sdkVersion || '33'}","ui_mode":"UI_MODE_TYPE_NORMAL","isMockLocation":0,"cpuType":"arm64-v8a","isAirMode":0,"ringMode":2,"app_set_id":"${data.appSetId || this.uuid}","chargeStatus":1,"manufacturer":"${deviceBrand}","emulatorStatus":0,"appMemory":"768","adid":"${data.adid || this.uuid}","osVersion":"${osVersion}","vendor":"unknown","accelerometer":"${data.accelerometer || '-0.6436693x5.510072x8.106883'}","sdRemain":${data.sdRemain || 218227},"buildTags":"release-keys","packageName":"${data.packageName || 'com.mihoyo.hoyolab'}","networkType":"WiFi","debugStatus":1,"ramCapacity":"${data.ramCapacity || '224845'}","magnetometer":"${data.magnetometer || '-46.143753x52.350002x141.54376'}","display":"${deviceDisplay}","appInstallTimeDiff":${data.appInstallTimeDiff || 1740498134990},"packageVersion":"2.44.0","gyroscope":"${data.gyroscope || '0.21242823x0.11484258x-0.09850194'}","batteryStatus":${data.batteryStatus || 88},"hasKeyboard":0,"board":"${board}"}`,
-              hoyolab_device_id: `${data.hoyolabDeviceId || data.bbsDeviceId || this.uuid}`,
-              platform: '2',
-              seed_id: `${data.seedId || this.uuid}`,
-              seed_time: new Date().getTime() + ''
-            }
-          }
-        }),
+        },
         /** 首页宝箱 */
         index: {
           url: `${hostRecord}event/game_record_zzz/api/zzz/index`,
@@ -802,7 +583,7 @@ export default class apiTool {
         deviceLogin: {
           url: `${bbs_api}apihub/api/deviceLogin`,
           body: {
-            app_version: '2.118.1',
+            app_version: versions.mysAppVersion,
             device_id: data.deviceId,
             device_name: `${deviceBrand} ${modelName}`,
             os_version: data.sdkVersion || '33',
@@ -813,7 +594,7 @@ export default class apiTool {
         saveDevice: {
           url: `${bbs_api}apihub/api/saveDevice`,
           body: {
-            app_version: '2.118.1',
+            app_version: versions.mysAppVersion,
             device_id: data.deviceId,
             device_name: `${deviceBrand} ${modelName}`,
             os_version: data.sdkVersion || '33',
@@ -823,77 +604,42 @@ export default class apiTool {
         }
       },
       wd: {
-        ...(['cn_prod_gf01', 'cn_prod_bb01', 'cn_prod_mix01'].includes(this.server) ? {
-          UserGame: {
-            url: `${host}binding/api/getUserGameRolesByCookie`,
-            query: `game_biz=nxx_cn&region=${this.server}&game_uid=${this.uid}`
-          },
-          sign: {
-            url: `${host}event/luna/nxx/sign`,// 国服未定签到
-            body: { act_id: 'e202202251749321', region: this.server, uid: this.uid, lang: 'zh-cn' },
-            types: 'sign'
-          },
-          sign_info: {
-            url: `${host}event/luna/nxx/info`,
-            query: `lang=zh-cn&act_id=e202202251749321&region=${this.server}&uid=${this.uid}`,
-            types: 'sign'
-          },
-          sign_home: {
-            url: `${host}event/luna/nxx/home`,
-            query: 'lang=zh-cn&act_id=e202202251749321',
-            types: 'sign'
-          },
-          getFp: {
-            url: `${hostPublicData}device-fp/api/getFp`,
-            body: {
-              app_name: 'bbs_cn',
-              bbs_device_id: `${data.bbsDeviceId || this.uuid}`,
-              device_fp: data.seedFp || this.uuid.replace(/-/g, '').slice(0, 13),
-              device_id: data.fpDeviceId || this.uuid.replace(/-/g, '').slice(0, 16),
-              ext_fields: `{"proxyStatus":1,"isRoot":0,"romCapacity":"${data.romCapacity || '768'}","deviceName":"${modelName}","productName":"${productName}","romRemain":"${data.romRemain || '727'}","hostname":"BuildHost","screenSize":"${data.screenSize || '1096x2434'}","isTablet":0,"aaid":"${data.aaid || this.uuid}","model":"${modelName}","brand":"${deviceBrand}","hardware":"${data.hardware || 'qcom'}","deviceType":"${deviceType}","devId":"REL","serialNumber":"${data.serialNumber || 'unknown'}","sdCapacity":${data.sdCapacity || 224845},"buildTime":"${data.buildTime || '1692775759000'}","buildUser":"${data.buildUser || 'BuildUser'}","simState":1,"ramRemain":"${data.ramRemain || '218344'}","appUpdateTimeDiff":${data.appUpdateTimeDiff || 1740498108042},"deviceInfo":"${deviceInfo}","vaid":"${data.vaid || this.uuid}","buildType":"user","sdkVersion":"${data.sdkVersion || '33'}","ui_mode":"UI_MODE_TYPE_NORMAL","isMockLocation":0,"cpuType":"arm64-v8a","isAirMode":0,"ringMode":2,"chargeStatus":1,"manufacturer":"${deviceBrand}","emulatorStatus":0,"appMemory":"768","osVersion":"${osVersion}","vendor":"unknown","accelerometer":"${data.accelerometer || '-1.588236x6.8404818x6.999604'}","sdRemain":${data.sdRemain || 218214},"buildTags":"release-keys","packageName":"${data.packageName || 'com.mihoyo.hyperion'}","networkType":"WiFi","oaid":"${oaid}","debugStatus":1,"ramCapacity":"${data.ramCapacity || '224845'}","magnetometer":"${data.magnetometer || '-47.04375x51.3375x137.96251'}","display":"${deviceDisplay}","appInstallTimeDiff":${data.appInstallTimeDiff || 1740498108042},"packageVersion":"2.44.0","gyroscope":"${data.gyroscope || '-0.22601996x-0.09453133x0.09040799'}","batteryStatus":${data.batteryStatus || 88},"hasKeyboard":0,"board":"${board}"}`,
-              platform: '2',
-              seed_id: `${data.seedId || this.uuid}`,
-              seed_time: new Date().getTime() + ''
-            }
+        UserGame: {
+          url: `${host}binding/api/getUserGameRolesByCookie`,
+          query: `game_biz=nxx_cn&region=${this.server}&game_uid=${this.uid}`
+        },
+        sign: {
+          url: `${host}event/luna/nxx/sign`,// 国服未定签到
+          body: { act_id: 'e202202251749321', region: this.server, uid: this.uid, lang: 'zh-cn' },
+          types: 'sign'
+        },
+        sign_info: {
+          url: `${host}event/luna/nxx/info`,
+          query: `lang=zh-cn&act_id=e202202251749321&region=${this.server}&uid=${this.uid}`,
+          types: 'sign'
+        },
+        sign_home: {
+          url: `${host}event/luna/nxx/home`,
+          query: 'lang=zh-cn&act_id=e202202251749321',
+          types: 'sign'
+        },
+        getFp: {
+          url: `${hostPublicData}device-fp/api/getFp`,
+          body: {
+            app_name: 'bbs_cn',
+            bbs_device_id: `${data.bbsDeviceId || this.uuid}`,
+            device_fp: data.seedFp || this.uuid.replace(/-/g, '').slice(0, 13),
+            device_id: data.fpDeviceId || this.uuid.replace(/-/g, '').slice(0, 16),
+            ext_fields: `{"proxyStatus":1,"isRoot":0,"romCapacity":"${data.romCapacity || '768'}","deviceName":"${modelName}","productName":"${productName}","romRemain":"${data.romRemain || '727'}","hostname":"BuildHost","screenSize":"${data.screenSize || '1096x2434'}","isTablet":0,"aaid":"${data.aaid || this.uuid}","model":"${modelName}","brand":"${deviceBrand}","hardware":"${data.hardware || 'qcom'}","deviceType":"${deviceType}","devId":"REL","serialNumber":"${data.serialNumber || 'unknown'}","sdCapacity":${data.sdCapacity || 224845},"buildTime":"${data.buildTime || '1692775759000'}","buildUser":"${data.buildUser || 'BuildUser'}","simState":1,"ramRemain":"${data.ramRemain || '218344'}","appUpdateTimeDiff":${data.appUpdateTimeDiff || 1740498108042},"deviceInfo":"${deviceInfo}","vaid":"${data.vaid || this.uuid}","buildType":"user","sdkVersion":"${data.sdkVersion || '33'}","ui_mode":"UI_MODE_TYPE_NORMAL","isMockLocation":0,"cpuType":"arm64-v8a","isAirMode":0,"ringMode":2,"chargeStatus":1,"manufacturer":"${deviceBrand}","emulatorStatus":0,"appMemory":"768","osVersion":"${osVersion}","vendor":"unknown","accelerometer":"${data.accelerometer || '-1.588236x6.8404818x6.999604'}","sdRemain":${data.sdRemain || 218214},"buildTags":"release-keys","packageName":"${data.packageName || 'com.mihoyo.hyperion'}","networkType":"WiFi","oaid":"${oaid}","debugStatus":1,"ramCapacity":"${data.ramCapacity || '224845'}","magnetometer":"${data.magnetometer || '-47.04375x51.3375x137.96251'}","display":"${deviceDisplay}","appInstallTimeDiff":${data.appInstallTimeDiff || 1740498108042},"packageVersion":"${versions.mysSdkVersion}","gyroscope":"${data.gyroscope || '-0.22601996x-0.09453133x0.09040799'}","batteryStatus":${data.batteryStatus || 88},"hasKeyboard":0,"board":"${board}"}`,
+            platform: '2',
+            seed_id: `${data.seedId || this.uuid}`,
+            seed_time: new Date().getTime() + ''
           }
-        } : {
-          UserGame: {
-            url: `${host}binding/api/getUserGameRolesByCookie`,
-            query: `${['tw_prod_wd01'].includes(this.server) ? 'game_biz=nxx_tw' : 'game_biz=nxx_global'}&region=${this.server}&game_uid=${this.uid}`
-          },
-          sign: {
-            url: `${hostRecord}event/luna/nxx/os/sign`,// 国际服未定签到
-            body: ['tw_prod_wd01'].includes(this.server) ? { act_id: 'e202308141137581', lang: 'zh-tw' } : { act_id: 'e202202281857121', lang: 'zh-cn' },
-            types: 'sign'
-          },
-          sign_info: {
-            url: `${hostRecord}event/luna/nxx/os/info`,
-            query: ['tw_prod_wd01'].includes(this.server) ? 'lang=zh-tw&act_id=e202308141137581' : 'lang=zh-cn&act_id=e202202281857121',
-            types: 'sign'
-          },
-          sign_home: {
-            url: `${hostRecord}event/luna/nxx/os/home`,
-            query: ['tw_prod_wd01'].includes(this.server) ? 'lang=zh-tw&act_id=e202308141137581' : 'lang=zh-cn&act_id=e202202281857121',
-            types: 'sign'
-          },
-          getFp: {
-            url: `${hostPublicData}device-fp/api/getFp`,
-            body: {
-              app_name: 'bbs_oversea',
-              device_fp: data.seedFp || this.uuid.replace(/-/g, '').slice(0, 13),
-              device_id: data.fpDeviceId || this.uuid.replace(/-/g, '').slice(0, 16),
-              ext_fields: `{"proxyStatus":1,"isRoot":0,"romCapacity":"${data.romCapacity || '768'}","deviceName":"${modelName}","productName":"${productName}","romRemain":"${data.romRemain || '737'}","hostname":"BuildHost","screenSize":"${data.screenSize || '1096x2434'}","isTablet":0,"model":"${modelName}","brand":"${deviceBrand}","hardware":"${data.hardware || 'qcom'}","deviceType":"${deviceType}","devId":"REL","serialNumber":"${data.serialNumber || 'unknown'}","sdCapacity":${data.sdCapacity || 224845},"buildTime":"${data.buildTime || '1692775759000'}","buildUser":"${data.buildUser || 'BuildUser'}","simState":1,"ramRemain":"${data.ramRemain || '218355'}","appUpdateTimeDiff":${data.appUpdateTimeDiff || 1740498134990},"deviceInfo":"${deviceInfo}","buildType":"user","sdkVersion":"${data.sdkVersion || '33'}","ui_mode":"UI_MODE_TYPE_NORMAL","isMockLocation":0,"cpuType":"arm64-v8a","isAirMode":0,"ringMode":2,"app_set_id":"${data.appSetId || this.uuid}","chargeStatus":1,"manufacturer":"${deviceBrand}","emulatorStatus":0,"appMemory":"768","adid":"${data.adid || this.uuid}","osVersion":"${osVersion}","vendor":"unknown","accelerometer":"${data.accelerometer || '-0.6436693x5.510072x8.106883'}","sdRemain":${data.sdRemain || 218227},"buildTags":"release-keys","packageName":"${data.packageName || 'com.mihoyo.hoyolab'}","networkType":"WiFi","debugStatus":1,"ramCapacity":"${data.ramCapacity || '224845'}","magnetometer":"${data.magnetometer || '-46.143753x52.350002x141.54376'}","display":"${deviceDisplay}","appInstallTimeDiff":${data.appInstallTimeDiff || 1740498134990},"packageVersion":"2.44.0","gyroscope":"${data.gyroscope || '0.21242823x0.11484258x-0.09850194'}","batteryStatus":${data.batteryStatus || 88},"hasKeyboard":0,"board":"${board}"}`,
-              hoyolab_device_id: `${data.hoyolabDeviceId || data.bbsDeviceId || this.uuid}`,
-              platform: '2',
-              seed_id: `${data.seedId || this.uuid}`,
-              seed_time: new Date().getTime() + ''
-            }
-          }
-        }),
+        },
         deviceLogin: {
           url: `${bbs_api}apihub/api/deviceLogin`,
           body: {
-            app_version: '2.118.1',
+            app_version: versions.mysAppVersion,
             device_id: data.deviceId,
             device_name: `${deviceBrand} ${modelName}`,
             os_version: data.sdkVersion || '33',
@@ -904,7 +650,7 @@ export default class apiTool {
         saveDevice: {
           url: `${bbs_api}apihub/api/saveDevice`,
           body: {
-            app_version: '2.118.1',
+            app_version: versions.mysAppVersion,
             device_id: data.deviceId,
             device_name: `${deviceBrand} ${modelName}`,
             os_version: data.sdkVersion || '33',
@@ -915,158 +661,82 @@ export default class apiTool {
       },
       // 星布谷地复用 DeviceManager 的按 ltuid 设备档案与通用 BBS getFp；这里不复制上游固定设备字段。
       pet: {
-        ...(this.server === 'prod_gf_cn' ? {
-          UserGame: {
-            url: `${host}binding/api/getUserGameRolesByCookie`,
-            query: `game_biz=hyg_cn&region=${this.server}&game_uid=${this.uid}`
+        UserGame: {
+          url: `${host}binding/api/getUserGameRolesByCookie`,
+          query: `game_biz=hyg_cn&region=${this.server}&game_uid=${this.uid}`
+        },
+        sign: {
+          url: `${host}event/luna/hyg/sign`,
+          body: { act_id: 'e202611241658231', region: this.server, uid: this.uid, lang: 'zh-cn' },
+          types: 'sign'
+        },
+        sign_info: {
+          url: `${host}event/luna/hyg/info`,
+          query: `lang=zh-cn&act_id=e202611241658231&region=${this.server}&uid=${this.uid}`,
+          types: 'sign'
+        },
+        sign_home: {
+          url: `${host}event/luna/hyg/home`,
+          query: 'lang=zh-cn&act_id=e202611241658231',
+          types: 'sign'
+        },
+        exchange: {
+          url: `${pass_api}account/ma-cn-session/app/exchange`,
+          body: {
+            src_token: { token: data.token, token_type: 1 },
+            mid: data.mid,
+            dst_token_type: data.type
           },
-          sign: {
-            url: `${host}event/luna/hyg/sign`,
-            body: { act_id: 'e202611241658231', region: this.server, uid: this.uid, lang: 'zh-cn' },
-            types: 'sign'
-          },
-          sign_info: {
-            url: `${host}event/luna/hyg/info`,
-            query: `lang=zh-cn&act_id=e202611241658231&region=${this.server}&uid=${this.uid}`,
-            types: 'sign'
-          },
-          sign_home: {
-            url: `${host}event/luna/hyg/home`,
-            query: 'lang=zh-cn&act_id=e202611241658231',
-            types: 'sign'
-          },
-          exchange: {
-            url: `${pass_api}account/ma-cn-session/app/exchange`,
-            body: {
-              src_token: { token: data.token, token_type: 1 },
-              mid: data.mid,
-              dst_token_type: data.type
-            },
-            types: 'exchange'
-          },
-          useCdk: {
-            url: 'https://hyg-sdk.mihoyo.com/common/apicdkey/api/webExchangeCdkeyRisk',
-            body: {
-              cdkey: data.cdk,
-              game_biz: 'hyg_cn',
-              lang: 'zh-cn',
-              region: this.server,
-              uid: this.uid
-            }
+          types: 'exchange'
+        },
+        useCdk: {
+          url: 'https://hyg-sdk.mihoyo.com/common/apicdkey/api/webExchangeCdkeyRisk',
+          body: {
+            cdkey: data.cdk,
+            game_biz: 'hyg_cn',
+            lang: 'zh-cn',
+            region: this.server,
+            uid: this.uid
           }
-        } : {
-          UserGame: {
-            url: `${host}binding/api/getUserGameRolesByCookie`,
-            query: `game_biz=hyg_global&region=${this.server}&game_uid=${this.uid}`
-          },
-          sign: {
-            url: `${hostRecord}event/luna/hyg/os/sign`,
-            body: { act_id: 'e202611201450041', lang: 'zh-cn' },
-            types: 'sign'
-          },
-          sign_info: {
-            url: `${hostRecord}event/luna/hyg/os/info`,
-            query: 'lang=zh-cn&act_id=e202611201450041',
-            types: 'sign'
-          },
-          sign_home: {
-            url: `${hostRecord}event/luna/hyg/os/home`,
-            query: 'lang=zh-cn&act_id=e202611201450041',
-            types: 'sign'
-          },
-          getBySToken: {
-            url: `${pass_api_os}account/ma-passport/token/getBySToken?lrsag=1`,
-            body: { dst_token_types: [2, 4] },
-            types: 'getBySToken'
-          },
-          useCdk: {
-            url: 'https://hyg-sdk-os.hoyoverse.com/common/apicdkey/api/webExchangeCdkeyRisk',
-            body: {
-              cdkey: data.cdk,
-              game_biz: 'hyg_global',
-              lang: 'zh-cn',
-              region: this.server,
-              uid: this.uid
-            }
-          }
-        })
+        }
       },
       bh3: {
         bh3_cn: {
           url: 'https://api-takumi.mihoyo.com/binding/api/getUserGameRolesByCookie',
           query: 'game_biz=bh3_cn'
         },
-        bh3_global: {
-          url: 'https://sg-public-api.hoyolab.com/binding/api/getUserGameRolesByCookie',
-          query: 'game_biz=bh3_global'
+        UserGame: {
+          url: `${host}binding/api/getUserGameRolesByCookie`,
+          query: `game_biz=bh3_cn&region=${this.server}&game_uid=${this.uid}`
         },
-        ...(['bh3_cn'].includes(this.biz) ? {
-          UserGame: {
-            url: `${host}binding/api/getUserGameRolesByCookie`,
-            query: `game_biz=bh3_cn&region=${this.server}&game_uid=${this.uid}`
-          },
-          sign: {
-            url: `${host}event/luna/bh3/sign`,// 国服崩三签到
-            body: { act_id: 'e202306201626331', region: this.server, uid: this.uid, lang: 'zh-cn' },
-            types: 'sign'
-          },
-          sign_info: {
-            url: `${host}event/luna/bh3/info`,
-            query: `lang=zh-cn&act_id=e202306201626331&region=${this.server}&uid=${this.uid}`,
-            types: 'sign'
-          },
-          sign_home: {
-            url: `${host}event/luna/bh3/home`,
-            query: 'lang=zh-cn&act_id=e202306201626331',
-            types: 'sign'
-          },
-          getFp: {
-            url: `${hostPublicData}device-fp/api/getFp`,
-            body: {
-              app_name: 'bbs_cn',
-              bbs_device_id: `${data.bbsDeviceId || this.uuid}`,
-              device_fp: data.seedFp || this.uuid.replace(/-/g, '').slice(0, 13),
-              device_id: data.fpDeviceId || this.uuid.replace(/-/g, '').slice(0, 16),
-              ext_fields: `{"proxyStatus":1,"isRoot":0,"romCapacity":"${data.romCapacity || '768'}","deviceName":"${modelName}","productName":"${productName}","romRemain":"${data.romRemain || '727'}","hostname":"BuildHost","screenSize":"${data.screenSize || '1096x2434'}","isTablet":0,"aaid":"${data.aaid || this.uuid}","model":"${modelName}","brand":"${deviceBrand}","hardware":"${data.hardware || 'qcom'}","deviceType":"${deviceType}","devId":"REL","serialNumber":"${data.serialNumber || 'unknown'}","sdCapacity":${data.sdCapacity || 224845},"buildTime":"${data.buildTime || '1692775759000'}","buildUser":"${data.buildUser || 'BuildUser'}","simState":1,"ramRemain":"${data.ramRemain || '218344'}","appUpdateTimeDiff":${data.appUpdateTimeDiff || 1740498108042},"deviceInfo":"${deviceInfo}","vaid":"${data.vaid || this.uuid}","buildType":"user","sdkVersion":"${data.sdkVersion || '33'}","ui_mode":"UI_MODE_TYPE_NORMAL","isMockLocation":0,"cpuType":"arm64-v8a","isAirMode":0,"ringMode":2,"chargeStatus":1,"manufacturer":"${deviceBrand}","emulatorStatus":0,"appMemory":"768","osVersion":"${osVersion}","vendor":"unknown","accelerometer":"${data.accelerometer || '-1.588236x6.8404818x6.999604'}","sdRemain":${data.sdRemain || 218214},"buildTags":"release-keys","packageName":"${data.packageName || 'com.mihoyo.hyperion'}","networkType":"WiFi","oaid":"${oaid}","debugStatus":1,"ramCapacity":"${data.ramCapacity || '224845'}","magnetometer":"${data.magnetometer || '-47.04375x51.3375x137.96251'}","display":"${deviceDisplay}","appInstallTimeDiff":${data.appInstallTimeDiff || 1740498108042},"packageVersion":"2.44.0","gyroscope":"${data.gyroscope || '-0.22601996x-0.09453133x0.09040799'}","batteryStatus":${data.batteryStatus || 88},"hasKeyboard":0,"board":"${board}"}`,
-              platform: '2',
-              seed_id: `${data.seedId || this.uuid}`,
-              seed_time: new Date().getTime() + ''
-            }
+        sign: {
+          url: `${host}event/luna/bh3/sign`,// 国服崩三签到
+          body: { act_id: 'e202306201626331', region: this.server, uid: this.uid, lang: 'zh-cn' },
+          types: 'sign'
+        },
+        sign_info: {
+          url: `${host}event/luna/bh3/info`,
+          query: `lang=zh-cn&act_id=e202306201626331&region=${this.server}&uid=${this.uid}`,
+          types: 'sign'
+        },
+        sign_home: {
+          url: `${host}event/luna/bh3/home`,
+          query: 'lang=zh-cn&act_id=e202306201626331',
+          types: 'sign'
+        },
+        getFp: {
+          url: `${hostPublicData}device-fp/api/getFp`,
+          body: {
+            app_name: 'bbs_cn',
+            bbs_device_id: `${data.bbsDeviceId || this.uuid}`,
+            device_fp: data.seedFp || this.uuid.replace(/-/g, '').slice(0, 13),
+            device_id: data.fpDeviceId || this.uuid.replace(/-/g, '').slice(0, 16),
+            ext_fields: `{"proxyStatus":1,"isRoot":0,"romCapacity":"${data.romCapacity || '768'}","deviceName":"${modelName}","productName":"${productName}","romRemain":"${data.romRemain || '727'}","hostname":"BuildHost","screenSize":"${data.screenSize || '1096x2434'}","isTablet":0,"aaid":"${data.aaid || this.uuid}","model":"${modelName}","brand":"${deviceBrand}","hardware":"${data.hardware || 'qcom'}","deviceType":"${deviceType}","devId":"REL","serialNumber":"${data.serialNumber || 'unknown'}","sdCapacity":${data.sdCapacity || 224845},"buildTime":"${data.buildTime || '1692775759000'}","buildUser":"${data.buildUser || 'BuildUser'}","simState":1,"ramRemain":"${data.ramRemain || '218344'}","appUpdateTimeDiff":${data.appUpdateTimeDiff || 1740498108042},"deviceInfo":"${deviceInfo}","vaid":"${data.vaid || this.uuid}","buildType":"user","sdkVersion":"${data.sdkVersion || '33'}","ui_mode":"UI_MODE_TYPE_NORMAL","isMockLocation":0,"cpuType":"arm64-v8a","isAirMode":0,"ringMode":2,"chargeStatus":1,"manufacturer":"${deviceBrand}","emulatorStatus":0,"appMemory":"768","osVersion":"${osVersion}","vendor":"unknown","accelerometer":"${data.accelerometer || '-1.588236x6.8404818x6.999604'}","sdRemain":${data.sdRemain || 218214},"buildTags":"release-keys","packageName":"${data.packageName || 'com.mihoyo.hyperion'}","networkType":"WiFi","oaid":"${oaid}","debugStatus":1,"ramCapacity":"${data.ramCapacity || '224845'}","magnetometer":"${data.magnetometer || '-47.04375x51.3375x137.96251'}","display":"${deviceDisplay}","appInstallTimeDiff":${data.appInstallTimeDiff || 1740498108042},"packageVersion":"${versions.mysSdkVersion}","gyroscope":"${data.gyroscope || '-0.22601996x-0.09453133x0.09040799'}","batteryStatus":${data.batteryStatus || 88},"hasKeyboard":0,"board":"${board}"}`,
+            platform: '2',
+            seed_id: `${data.seedId || this.uuid}`,
+            seed_time: new Date().getTime() + ''
           }
-        } : {
-          UserGame: {
-            url: `${host}binding/api/getUserGameRolesByCookie`,
-            query: `game_biz=bh3_global&region=${this.server}&game_uid=${this.uid}`
-          },
-          sign: {
-            url: `${hostRecord}event/mani/sign`,// 国际服崩三签到
-            body: { act_id: 'e202110291205111', lang: 'zh-cn' },
-            types: 'sign'
-          },
-          sign_info: {
-            url: `${hostRecord}event/mani/info`,
-            query: 'lang=zh-cn&act_id=e202110291205111',
-            types: 'sign'
-          },
-          sign_home: {
-            url: `${hostRecord}event/mani/home`,
-            query: 'lang=zh-cn&act_id=e202110291205111',
-            types: 'sign'
-          },
-          getFp: {
-            url: `${hostPublicData}device-fp/api/getFp`,
-            body: {
-              app_name: 'bbs_oversea',
-              device_fp: data.seedFp || this.uuid.replace(/-/g, '').slice(0, 13),
-              device_id: data.fpDeviceId || this.uuid.replace(/-/g, '').slice(0, 16),
-              ext_fields: `{"proxyStatus":1,"isRoot":0,"romCapacity":"${data.romCapacity || '768'}","deviceName":"${modelName}","productName":"${productName}","romRemain":"${data.romRemain || '737'}","hostname":"BuildHost","screenSize":"${data.screenSize || '1096x2434'}","isTablet":0,"model":"${modelName}","brand":"${deviceBrand}","hardware":"${data.hardware || 'qcom'}","deviceType":"${deviceType}","devId":"REL","serialNumber":"${data.serialNumber || 'unknown'}","sdCapacity":${data.sdCapacity || 224845},"buildTime":"${data.buildTime || '1692775759000'}","buildUser":"${data.buildUser || 'BuildUser'}","simState":1,"ramRemain":"${data.ramRemain || '218355'}","appUpdateTimeDiff":${data.appUpdateTimeDiff || 1740498134990},"deviceInfo":"${deviceInfo}","buildType":"user","sdkVersion":"${data.sdkVersion || '33'}","ui_mode":"UI_MODE_TYPE_NORMAL","isMockLocation":0,"cpuType":"arm64-v8a","isAirMode":0,"ringMode":2,"app_set_id":"${data.appSetId || this.uuid}","chargeStatus":1,"manufacturer":"${deviceBrand}","emulatorStatus":0,"appMemory":"768","adid":"${data.adid || this.uuid}","osVersion":"${osVersion}","vendor":"unknown","accelerometer":"${data.accelerometer || '-0.6436693x5.510072x8.106883'}","sdRemain":${data.sdRemain || 218227},"buildTags":"release-keys","packageName":"${data.packageName || 'com.mihoyo.hoyolab'}","networkType":"WiFi","debugStatus":1,"ramCapacity":"${data.ramCapacity || '224845'}","magnetometer":"${data.magnetometer || '-46.143753x52.350002x141.54376'}","display":"${deviceDisplay}","appInstallTimeDiff":${data.appInstallTimeDiff || 1740498134990},"packageVersion":"2.44.0","gyroscope":"${data.gyroscope || '0.21242823x0.11484258x-0.09850194'}","batteryStatus":${data.batteryStatus || 88},"hasKeyboard":0,"board":"${board}"}`,
-              hoyolab_device_id: `${data.hoyolabDeviceId || data.bbsDeviceId || this.uuid}`,
-              platform: '2',
-              seed_id: `${data.seedId || this.uuid}`,
-              seed_time: new Date().getTime() + ''
-            }
-          }
-        }),
+        },
         /** 体力 */
         dailyNote: {
           url: `${hostRecord}game_record/appv2/honkai3rd/api/note`,
@@ -1075,7 +745,7 @@ export default class apiTool {
         deviceLogin: {
           url: `${bbs_api}apihub/api/deviceLogin`,
           body: {
-            app_version: '2.118.1',
+            app_version: versions.mysAppVersion,
             device_id: data.deviceId,
             device_name: `${deviceBrand} ${modelName}`,
             os_version: data.sdkVersion || '33',
@@ -1086,7 +756,7 @@ export default class apiTool {
         saveDevice: {
           url: `${bbs_api}apihub/api/saveDevice`,
           body: {
-            app_version: '2.118.1',
+            app_version: versions.mysAppVersion,
             device_id: data.deviceId,
             device_name: `${deviceBrand} ${modelName}`,
             os_version: data.sdkVersion || '33',
@@ -1126,7 +796,7 @@ export default class apiTool {
             bbs_device_id: `${data.bbsDeviceId || this.uuid}`,
             device_fp: data.seedFp || this.uuid.replace(/-/g, '').slice(0, 13),
             device_id: data.fpDeviceId || this.uuid.replace(/-/g, '').slice(0, 16),
-            ext_fields: `{"proxyStatus":1,"isRoot":0,"romCapacity":"${data.romCapacity || '768'}","deviceName":"${modelName}","productName":"${productName}","romRemain":"${data.romRemain || '727'}","hostname":"BuildHost","screenSize":"${data.screenSize || '1096x2434'}","isTablet":0,"aaid":"${data.aaid || this.uuid}","model":"${modelName}","brand":"${deviceBrand}","hardware":"${data.hardware || 'qcom'}","deviceType":"${deviceType}","devId":"REL","serialNumber":"${data.serialNumber || 'unknown'}","sdCapacity":${data.sdCapacity || 224845},"buildTime":"${data.buildTime || '1692775759000'}","buildUser":"${data.buildUser || 'BuildUser'}","simState":1,"ramRemain":"${data.ramRemain || '218344'}","appUpdateTimeDiff":${data.appUpdateTimeDiff || 1740498108042},"deviceInfo":"${deviceInfo}","vaid":"${data.vaid || this.uuid}","buildType":"user","sdkVersion":"${data.sdkVersion || '33'}","ui_mode":"UI_MODE_TYPE_NORMAL","isMockLocation":0,"cpuType":"arm64-v8a","isAirMode":0,"ringMode":2,"chargeStatus":1,"manufacturer":"${deviceBrand}","emulatorStatus":0,"appMemory":"768","osVersion":"${osVersion}","vendor":"unknown","accelerometer":"${data.accelerometer || '-1.588236x6.8404818x6.999604'}","sdRemain":${data.sdRemain || 218214},"buildTags":"release-keys","packageName":"${data.packageName || 'com.mihoyo.hyperion'}","networkType":"WiFi","oaid":"${oaid}","debugStatus":1,"ramCapacity":"${data.ramCapacity || '224845'}","magnetometer":"${data.magnetometer || '-47.04375x51.3375x137.96251'}","display":"${deviceDisplay}","appInstallTimeDiff":${data.appInstallTimeDiff || 1740498108042},"packageVersion":"2.44.0","gyroscope":"${data.gyroscope || '-0.22601996x-0.09453133x0.09040799'}","batteryStatus":${data.batteryStatus || 88},"hasKeyboard":0,"board":"${board}"}`,
+            ext_fields: `{"proxyStatus":1,"isRoot":0,"romCapacity":"${data.romCapacity || '768'}","deviceName":"${modelName}","productName":"${productName}","romRemain":"${data.romRemain || '727'}","hostname":"BuildHost","screenSize":"${data.screenSize || '1096x2434'}","isTablet":0,"aaid":"${data.aaid || this.uuid}","model":"${modelName}","brand":"${deviceBrand}","hardware":"${data.hardware || 'qcom'}","deviceType":"${deviceType}","devId":"REL","serialNumber":"${data.serialNumber || 'unknown'}","sdCapacity":${data.sdCapacity || 224845},"buildTime":"${data.buildTime || '1692775759000'}","buildUser":"${data.buildUser || 'BuildUser'}","simState":1,"ramRemain":"${data.ramRemain || '218344'}","appUpdateTimeDiff":${data.appUpdateTimeDiff || 1740498108042},"deviceInfo":"${deviceInfo}","vaid":"${data.vaid || this.uuid}","buildType":"user","sdkVersion":"${data.sdkVersion || '33'}","ui_mode":"UI_MODE_TYPE_NORMAL","isMockLocation":0,"cpuType":"arm64-v8a","isAirMode":0,"ringMode":2,"chargeStatus":1,"manufacturer":"${deviceBrand}","emulatorStatus":0,"appMemory":"768","osVersion":"${osVersion}","vendor":"unknown","accelerometer":"${data.accelerometer || '-1.588236x6.8404818x6.999604'}","sdRemain":${data.sdRemain || 218214},"buildTags":"release-keys","packageName":"${data.packageName || 'com.mihoyo.hyperion'}","networkType":"WiFi","oaid":"${oaid}","debugStatus":1,"ramCapacity":"${data.ramCapacity || '224845'}","magnetometer":"${data.magnetometer || '-47.04375x51.3375x137.96251'}","display":"${deviceDisplay}","appInstallTimeDiff":${data.appInstallTimeDiff || 1740498108042},"packageVersion":"${versions.mysSdkVersion}","gyroscope":"${data.gyroscope || '-0.22601996x-0.09453133x0.09040799'}","batteryStatus":${data.batteryStatus || 88},"hasKeyboard":0,"board":"${board}"}`,
             platform: '2',
             seed_id: `${data.seedId || this.uuid}`,
             seed_time: new Date().getTime() + ''
@@ -1135,7 +805,7 @@ export default class apiTool {
         deviceLogin: {
           url: `${bbs_api}apihub/api/deviceLogin`,
           body: {
-            app_version: '2.118.1',
+            app_version: versions.mysAppVersion,
             device_id: data.deviceId,
             device_name: `${deviceBrand} ${modelName}`,
             os_version: data.sdkVersion || '33',
@@ -1146,7 +816,7 @@ export default class apiTool {
         saveDevice: {
           url: `${bbs_api}apihub/api/saveDevice`,
           body: {
-            app_version: '2.118.1',
+            app_version: versions.mysAppVersion,
             device_id: data.deviceId,
             device_name: `${deviceBrand} ${modelName}`,
             os_version: data.sdkVersion || '33',
@@ -1157,18 +827,17 @@ export default class apiTool {
       }
     }
 
-    if (this.server.startsWith('os')) {
-      urlMap.gs.detail.url = `${host}event/calculateos/sync/avatar/detail`// 角色天赋详情
-      urlMap.gs.detail.query = `lang=zh-cn&uid=${this.uid}&region=${this.server}&avatar_id=${data.avatar_id}`
-      urlMap.gs.avatarSkill.url = `${host}event/calculateos/avatar/skill_list`// 查询未持有的角色天赋
-      urlMap.gs.avatarSkill.query = `lang=zh-cn&avatar_id=${data.avatar_id}`
-      urlMap.gs.compute.url = `${host}event/calculateos/compute`// 已支持养成计算
-      urlMap.gs.blueprint.url = `${host}event/calculateos/furniture/blueprint`
-      urlMap.gs.blueprint.query = `share_code=${data.share_code}&region=${this.server}&lang=zh-cn`
-      urlMap.gs.blueprintCompute.url = `${host}event/calculateos/furniture/compute`
-      urlMap.gs.blueprintCompute.body = { lang: 'zh-cn', ...data.body }
-      urlMap.gs.ys_ledger.url = `${hostRecord}event/ysledgeros/month_info`// 支持了国际服札记
-      urlMap.gs.ys_ledger.query = `lang=zh-cn&month=${data.month}&uid=${this.uid}&region=${this.server}`
+    // 仅为三款游戏的客服充值查询生成授权。
+    if (data.auth_appid === 'csc' && ['gs', 'sr', 'zzz'].includes(this.game)) {
+      const game = { gs: 'hk4e', sr: 'hkrpg', zzz: 'nap' }[this.game]
+      urlMap[this.game].AuthKey = {
+        url: host + 'binding/api/genAuthKey',
+        body: {
+          auth_appid: 'csc', game_biz: game + '_cn',
+          game_uid: Number(this.uid), region: this.server
+        },
+        types: 'authkey'
+      }
     }
     return urlMap[this.game]
   }
